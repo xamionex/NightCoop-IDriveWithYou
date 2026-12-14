@@ -24,7 +24,7 @@ CET_FILES = ['init.lua', 'protocol.lua', 'priority.lua', 'config.lua']
 R6_FOLDER = 'r6/scripts/' + PLUGIN_NAME
 R6_FILES = ['NightCoopIDriveWithYouShare.reds']
 DOCS = ['README.md', 'HOW-IT-WORKS.md', 'VALIDATION.md', 'THIRD-PARTY.md', 'CHANGELOG.md']
-DEFAULT_VERSION = '0.3.4'
+DEFAULT_VERSION = '0.3.5'
 
 
 def sha256(data):
@@ -80,7 +80,7 @@ def main():
             'game': '2.5',
             'nightcoop': '0.2.2-beta',
             'equipment_ex_bridge': 'optional',
-            'plugin': '0.3.4',
+            'plugin': '0.3.5',
             'protocol': 3,
             'shared_state_key': 'share_driver_seat',
             'requires': ['RED4ext', 'Cyber Engine Tweaks', 'NightCoop 0.2.2-beta'],

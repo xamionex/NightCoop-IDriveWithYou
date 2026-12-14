@@ -9,8 +9,8 @@ namespace idwy
     inline constexpr const wchar_t* kPluginAuthor = L"EulaliaWorks";
     inline constexpr int kVersionMajor = 0;
     inline constexpr int kVersionMinor = 3;
-    inline constexpr int kVersionPatch = 4;
-    inline constexpr const char* kVersionString = "0.3.4";
+    inline constexpr int kVersionPatch = 5;
+    inline constexpr const char* kVersionString = "0.3.5";
 
     struct Context
     {

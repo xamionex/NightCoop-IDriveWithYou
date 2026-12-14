@@ -4,6 +4,7 @@
 local REPO = arg[0]:gsub('[^/\\]+$', '') .. '..'
 local SCENARIO = arg[1]
 local OUTPUT = {}
+local MESSAGES = {}
 local EVENTS = {}
 local INPUTS = {}
 local QUEUE = {}
@@ -32,6 +33,7 @@ local S = {
     in_world = true,
     has_mod = true,
     host_state = '1',
+    bind_key = nil,
     input_valid = true,
     throttle = 0,
     brake = 0,
@@ -84,6 +86,10 @@ IsDefined = function(value)
     return value ~= nil
 end
 
+GetBind = function(id)
+    return S.bind_key or 'Unbound'
+end
+
 NightCoopSdk = {
     Version = function() return 1 end,
     RegisterMod = function() return true end,
@@ -122,7 +128,10 @@ NightCoopSdk = {
         return 0
     end,
     GetState = function(id, key) return S.host_state end,
-    ShowMessage = function() return true end,
+    ShowMessage = function(id, text)
+        MESSAGES[#MESSAGES + 1] = text
+        return true
+    end,
     PeerName = function(peer) return 'Peer' .. tostring(peer) end,
     PollEvent = function()
         return table.remove(QUEUE, 1)
@@ -217,6 +226,7 @@ local function setup(scenario)
         S.vehicle = make_vehicle(0x222)
         S.mounted_vehicle = nil
         S.partner_refs = { [1] = 0x222 }
+        S.bind_key = 'V'
         QUEUE[#QUEUE + 1] = {
             kind = 2,
             peer = 1,
@@ -347,6 +357,8 @@ elseif SCENARIO == 'host_follower_guestcar' then
 elseif SCENARIO == 'host_target_guest_offer' then
     assert(M.offers[1] ~= nil, 'host must store the guest offer')
     assert(M.local_is_authority == false, 'host on foot has no vehicle authority')
+    assert(M.hint_bind == 'V', 'the hint must follow the CET bind')
+    assert(MESSAGES[#MESSAGES]:find('Press V:', 1, true) ~= nil, 'the hint must use the bound key')
     local callback = INPUTS['idwy_share_driver_seat']
     assert(type(callback) == 'function', 'share input must be registered')
     callback(true)
@@ -355,6 +367,8 @@ elseif SCENARIO == 'host_target_guest_offer' then
 
 elseif SCENARIO == 'guest_target_host' then
     assert(M.leader_share_on == true, 'guest must accept the host control state on foot')
+    assert(M.hint_bind == 'unbound', 'an unbound input must show the bind prompt')
+    assert(MESSAGES[#MESSAGES]:find('Bind', 1, true) ~= nil, 'the hint must ask for a bind')
     local callback = INPUTS['idwy_share_driver_seat']
     assert(type(callback) == 'function', 'share input must be registered')
     callback(true)

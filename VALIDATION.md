@@ -1,8 +1,10 @@
 # Validation plan
 
-Current status: **v0.3.4, compiled, statically checked and live tested in both directions.**
+Current status: **v0.3.5, compiled and statically checked. The 0.3.4 seat sharing is live tested; the 0.3.5 bind hint is pending live testing.**
 
-0.3.4 fixes the 0.3.3 `EntityIsMine` argument (`EntityID`, not a vehicle object) and adds the reverse direction. The car owner has priority: the host in the host's car, the guest in the guest's car. NightCoop's current vehicle leader is the simulation authority; the other player forwards input to it. Each client logs `authority gate:` or `follower gate:` once per second while mounted. Bind “Share the driver seat (F)” to F in CET -> Bindings -> Inputs.
+0.3.4 fixed the 0.3.3 `EntityIsMine` argument (`EntityID`, not a vehicle object) and added the reverse direction. The car owner has priority: the host in the host's car, the guest in the guest's car. NightCoop's current vehicle leader is the simulation authority; the other player forwards input to it. Each client logs `authority gate:` or `follower gate:` once per second while mounted.
+
+0.3.5 makes the hint follow the actual CET bind through `GetBind`. Binding V shows “Press V”; rebinding updates the hint. The input label is “Share the driver seat” without a hardcoded F. CET has no default-binding API, so a new install still needs one bind in CET -> Bindings -> Inputs; F is recommended, and an unbound input shows a bind prompt.
 
 ## Completed checks
 
@@ -10,7 +12,7 @@ Current status: **v0.3.4, compiled, statically checked and live tested in both d
 | --- | --- |
 | CMake configure against the pinned RED4ext.SDK commit | passed |
 | Plugin DLL build with MinGW-w64 GCC 16.2.0, C++23 | passed |
-| Plugin exports `Main`, `Query` and `Supports` | passed (0.3.4) |
+| Plugin exports `Main`, `Query` and `Supports` | passed (0.3.5) |
 | Plugin has no MinGW runtime DLL dependency | passed |
 | CET Lua syntax check under Lua 5.1 and Lua 5.4 | passed |
 | `tests/test_protocol.lua` under Lua 5.4 and LuaJIT | passed |
@@ -24,18 +26,18 @@ Current status: **v0.3.4, compiled, statically checked and live tested in both d
 Build artifacts:
 
 - Plugin: `build-mingw/bin/NightCoopIDriveWithYou.dll`
-- SHA256: `C3636C90D03C2277F68116F02186B10B3DD9E850AFD32128DAC5EC72C16EB196`
-- Runtime package: `dist/NightCoop-IDriveWithYou-v0.3.4.zip`
-- Source bundle: `NightCoop-IDriveWithYou-Source-v0.3.4.zip`
+- SHA256: `5D98C26D77E387D3BA5E0329CE74C2D293E778C5670F6BAB3C2DAD2E43BDEA55`
+- Runtime package: `dist/NightCoop-IDriveWithYou-v0.3.5.zip`
+- Source bundle: `NightCoop-IDriveWithYou-Source-v0.3.5.zip`
 - The build scripts print the final package and source bundle SHA256 values; the release hashes are also recorded outside the package.
 
 ## Static checks still dependent on the game
 
 1. Plugin load resolves `vehicle::BaseObject::UpdateVehicleCameraInput` hash `501486464`.
-2. CET resolves the plugin natives through `Game[name]` and logs `plugin native ready: 0.3.4`.
+2. CET resolves the plugin natives through `Game[name]` and logs `plugin native ready: 0.3.5`.
 3. `IDWY_SetLocalVehicle` accepts the CET weak reference and logs `plugin=true` on mount. The 0.2.0 `handle:` parameter returned nil.
 4. The redscript file loads in-game with `IDWY_ForceDriverMountPeer(peer)` and the `IDWY_ForceDriverMount()` wrapper; there is no interaction wrapper and no off-thread NightCoop SDK call.
-5. CET registers the root-level `idwy_share_driver_seat` input; it appears under Bindings -> Inputs as “Share the driver seat (F)”, and the “Press F: shared driver seat” hint shows near a partner car.
+5. CET registers the root-level `idwy_share_driver_seat` input; it appears under Bindings -> Inputs as “Share the driver seat”, and the “Press <key>: shared driver seat” hint shows near a partner car with the currently bound key.
 6. NightCoop accepts the registration with `UsesSharedState`, protocol 3. The host publishes `share_driver_seat` for the guest's direct mount; a guest sends `O1` offers for the host's direct mount.
 7. The role refresh reads `EntityIsMine(EntityID)` and `EntityLeader(EntityID)` without an SDK error, and the role lines show `own`, `leader` and `owner`.
 8. Plugin transition from load to unload detaches the hook and clears the local vehicle.
@@ -97,7 +99,7 @@ Build artifacts:
 ## 0.3.4 test focus
 
 1. Install the 0.3.4 ZIP with Amethyst on both players. Do not use a manual copy.
-2. In CET -> Bindings -> **Inputs** -> NightCoop Driver Seat Share, bind “Share the driver seat (F)” to **F** once.
+2. In CET -> Bindings -> **Inputs** -> NightCoop Driver Seat Share, bind “Share the driver seat” to a key once. F is recommended; the hint must show the key actually bound.
 3. Guest enters the host's car: host sits and stays seated. Guest uses F near the driver's side, mounts, and holds W or steering for several seconds.
    - Guest CET: `follower gate: role=follower own=0 leader=0 ... in_shared=true`, then `follower is sending shared driver input`.
    - Host CET: `authority gate: role=authority own=1 leader=0 owner=0 ... controller=1 remote=true`.
@@ -119,6 +121,16 @@ Live co-op on 2026-12-14 passed in both directions:
 - No crash, and the Equipment-EX bridge stayed installed.
 
 The detailed checklist below is kept for the next regression run.
+
+## 0.3.5 bind hint test
+
+1. Bind the input to V in CET -> Bindings -> Inputs.
+2. Stand at the driver's side of a partner's occupied car. The hint must say “Press V: ...”.
+3. Rebind it to F. The next hint must say “Press F: ...”.
+4. Unbind it. The hint must ask for a bind, name “Share the driver seat” and recommend F.
+5. The input must fire on the key currently bound.
+
+CET does not provide a default-binding API, so this one-time bind remains even though F is recommended.
 
 ## Live two-instance matrix
 
@@ -152,7 +164,7 @@ The detailed checklist below is kept for the next regression run.
 
 ## Readiness gates
 
-0.3.4 passed live on 2026-12-14. The list below is the regression target:
+0.3.4 passed live on 2026-12-14. 0.3.5 changes only the hint and keeps the same control path. The list below is the regression target:
 
 - The guest enters the host's car, sends input, and the host car moves.
 - The host enters the guest's car, sends input, and the guest car moves.

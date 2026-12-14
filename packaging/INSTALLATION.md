@@ -3,7 +3,7 @@
 **0.3.4 shares a partner's occupied driver seat in either direction.** A guest
 can enter the host's car, and the host can enter a guest's car. The car owner
 keeps driving priority; the other player drives when the owner is idle. Bind
-“Share the driver seat (F)” to F in CET -> Bindings -> Inputs once. The player
+“Share the driver seat” to a key (F recommended) in CET -> Bindings -> Inputs once. The player
 on foot presses F near the driver's side of the partner car; the addon calls the
 game-thread direct mount. The vanilla interaction is refused by NightCoop while
 a body occupies the seat, so the input is the working entry path.
@@ -51,11 +51,13 @@ The package ZIP has a `payload` folder at its root. A manual install copies the 
 
 ## Use
 
-1. In CET -> Bindings -> Inputs -> NightCoop Driver Seat Share, bind “Share the driver seat (F)” to **F** once.
+1. In CET -> Bindings -> Inputs -> NightCoop Driver Seat Share, bind “Share the driver seat” to a key once. F is recommended.
 2. Guest entering the host's car: the host gets into its own driver seat and stays there.
-3. The guest stands on the driver's side of the host car. A “Press F: shared driver seat” hint appears.
-4. Press F. The addon calls the direct mount, bypassing the vanilla interaction that NightCoop refuses while the seat is occupied.
-5. Host entering the guest's car: the guest gets into its own driver seat and stays there. The host stands on the driver's side of the guest car, waits for the “Press F: share <name>'s driver seat” hint, and presses F.
+3. The guest stands on the driver's side of the host car. A “Press <key>: shared driver seat” hint appears, using the key actually bound.
+4. Press the bound key. The addon calls the direct mount, bypassing the vanilla interaction that NightCoop refuses while the seat is occupied.
+5. Host entering the guest's car: the guest gets into its own driver seat and stays there. The host stands on the driver's side of the guest car, waits for the “Press <key>: share <name>'s driver seat” hint, and presses the bound key.
+
+The hint follows the current CET bind and updates after a rebind. If the input is unbound, the hint asks for a bind and recommends F. CET does not let a mod set a default binding, so the one-time bind is required.
 6. The car owner has driving priority while giving input: the host in the host's car, the guest in the guest's car.
 7. When the owner is idle, the other player who is actively driving controls the car.
 8. If that player stops, control returns to the owner on the next input.

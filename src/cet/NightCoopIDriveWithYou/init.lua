@@ -4,7 +4,7 @@ local C = require('config')
 
 local ID = 'eulaliaworks.idrivewithyou'
 local MOD_NAME = 'NightCoop Driver Seat Share'
-local MOD_VERSION = '0.3.4'
+local MOD_VERSION = '0.3.5'
 local PROTOCOL = P.PROTOCOL
 local FLAGS = 1 + 256 + 512 -- NeededByAll | UsesChannels | UsesSharedState
 
@@ -82,6 +82,7 @@ local M = {
     sdk_share_state = nil,
     sdk_share_last_try = 0,
     hint_target_hash = 0,
+    hint_bind = nil,
     next_hint = 0,
     last_force_mount = 0,
     next_follower_debug = 0,
@@ -407,6 +408,24 @@ local function show_message(text)
     call(NightCoopSdk.ShowMessage, ID, text, 2.0, 0)
 end
 
+-- CET exposes GetBind(id) inside the mod sandbox. It returns the key currently
+-- bound to the input, or "Unbound". CET has no default-binding API, so a new
+-- install still needs one bind in CET -> Bindings -> Inputs.
+local function share_bind_key()
+    if type(GetBind) ~= 'function' then
+        return nil
+    end
+    local ok, value = pcall(GetBind, 'idwy_share_driver_seat')
+    if not ok or type(value) ~= 'string' then
+        return nil
+    end
+    value = value:gsub('%s+$', '')
+    if value == '' or value == 'Unbound' then
+        return nil
+    end
+    return value
+end
+
 local function local_player()
     return Game.GetPlayer()
 end
@@ -584,16 +603,28 @@ local function refresh_share_hint()
     local peer, vehicle, hash = share_target_for_local()
     if vehicle == nil then
         M.hint_target_hash = 0
+        M.hint_bind = nil
         return
     end
-    if M.hint_target_hash ~= hash then
+
+    local key = share_bind_key()
+    local bind_state = key or 'unbound'
+    if M.hint_target_hash ~= hash or M.hint_bind ~= bind_state then
         M.hint_target_hash = hash
-        local text = 'Press F: shared driver seat'
-        if M.is_host and peer ~= nil then
+        M.hint_bind = bind_state
+
+        local text
+        if key == nil then
+            text = 'Bind "Share the driver seat" to F in CET -> Bindings -> Inputs'
+        elseif M.is_host and peer ~= nil then
             local name = call(NightCoopSdk.PeerName, peer)
             if name and name ~= '' then
-                text = 'Press F: share ' .. tostring(name) .. "'s driver seat"
+                text = 'Press ' .. key .. ': share ' .. tostring(name) .. "'s driver seat"
+            else
+                text = 'Press ' .. key .. ': shared driver seat'
             end
+        else
+            text = 'Press ' .. key .. ': shared driver seat'
         end
         show_message(text)
     end
@@ -648,12 +679,17 @@ end
 -- registerHotkey: a hotkey on F can be suppressed while the game's F binding is
 -- held, and Inputs are shown in their own group in CET Bindings.
 if type(registerInput) == 'function' then
-    registerInput('idwy_share_driver_seat', 'Share the driver seat (F)', function(down)
+    registerInput('idwy_share_driver_seat', 'Share the driver seat', function(down)
         if down then
             protect('share input', force_mount_from_input)
         end
     end)
-    log('share input registered: bind it to F in CET Bindings > Inputs')
+    local bound_key = share_bind_key()
+    if bound_key ~= nil then
+        log('share input bound to ' .. bound_key)
+    else
+        log('share input registered: bind it in CET Bindings > Inputs (F recommended)')
+    end
 else
     log('CET registerInput is unavailable; the share input is disabled')
 end
@@ -875,6 +911,7 @@ local function reset_session(in_session)
     M.sdk_share_state = nil
     M.sdk_share_last_try = 0
     M.hint_target_hash = 0
+    M.hint_bind = nil
     M.next_hint = 0
     M.last_force_mount = 0
     M.next_follower_debug = 0

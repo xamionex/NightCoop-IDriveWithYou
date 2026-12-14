@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5
+
+- The seat hint now shows the key actually bound to `idwy_share_driver_seat` through CET's `GetBind`. Binding V shows “Press V”; rebinding updates the hint.
+- The input label is now “Share the driver seat” without a hardcoded `(F)`. The input id is unchanged, so existing bindings stay.
+- When the input is unbound, the hint asks for a bind and recommends F. CET has no default-binding API, so the mod cannot set the binding itself; one bind in CET -> Bindings -> Inputs is still required.
+- Added smoke coverage for the “Press V” hint and the unbound prompt.
+
 ## 0.3.4
 
 - Fixed the 0.3.3 gate: `NightCoopSdk.EntityIsMine` and `EntityLeader` take an `EntityID`, not a vehicle object. The old call failed inside `pcall` and returned `nil`, so `ownership == 0` could never be true.

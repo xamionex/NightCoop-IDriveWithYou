@@ -9,7 +9,7 @@ import json
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / 'NightCoop-IDriveWithYou-Source-v0.3.4.zip'
+OUT = ROOT / 'NightCoop-IDriveWithYou-Source-v0.3.5.zip'
 INCLUDE_DIRS = ['src', 'tests', 'tools', 'cmake', 'packaging']
 INCLUDE_FILES = ['CMakeLists.txt', 'README.md', 'HOW-IT-WORKS.md', 'VALIDATION.md',
                  'THIRD-PARTY.md', 'CHANGELOG.md', 'build_mod_package.py', 'build_source_zip.py']

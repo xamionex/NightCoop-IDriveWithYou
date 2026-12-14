@@ -32,7 +32,7 @@ while the partner's mirror body occupies it.
 
 0.3.4 uses a direction-neutral CET input:
 
-- Input id `idwy_share_driver_seat`, label "Share the driver seat (F)".
+- Input id `idwy_share_driver_seat`, label "Share the driver seat". The hint reads the key currently bound through CET `GetBind(id)`, so binding V shows “Press V”. CET has no default-binding API; an unbound input shows a bind prompt and recommends F.
 - It is registered at root level with `registerInput`, not `registerHotkey`, so
   it appears in CET Bindings -> Inputs and F is not swallowed by the game's own
   F binding.
