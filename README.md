@@ -1,10 +1,10 @@
 # EulaliaWorks NightCoop-IDriveWithYou
 
-Status: **v0.3.5, compiled and statically checked. The 0.3.4 seat sharing is live tested; the 0.3.5 bind hint is pending live testing.**
+Status: **v0.3.5, compiled, statically checked and live tested.**
 
 0.3.4 fixed the 0.3.3 `EntityIsMine` call: NightCoop's native takes an `EntityID`, not a vehicle object, so the old call returned `nil` and kept the follower gate closed. It also made the seat share direction-neutral: a guest can enter the host's occupied driver seat, and the host can enter a guest's occupied driver seat. The vehicle's owner keeps driving priority; the other player takes over when the owner is idle. NightCoop's current vehicle leader is the simulation authority, and the follower forwards input to it. Live co-op on 2026-12-14 passed in both directions.
 
-0.3.5 makes the hint follow the actual CET bind. `GetBind` returns the key bound to `idwy_share_driver_seat`, so binding V shows “Press V” and rebinding updates the hint. The input label is now “Share the driver seat” without a hardcoded `(F)`. CET has no default-binding API, so a new install still needs one bind in CET -> Bindings -> **Inputs**; F is recommended, and an unbound input shows a bind prompt.
+0.3.5 makes the hint follow the actual CET bind. `GetBind` returns the key bound to `idwy_share_driver_seat`, so binding V shows “Press V” and rebinding updates the hint. The input label is now “Share the driver seat” without a hardcoded `(F)`. CET has no default-binding API, so a new install still needs one bind in CET -> Bindings -> **Inputs**; F is recommended, and an unbound input shows a bind prompt. Live co-op on 2026-12-14 confirmed the hint follows the bound key and the input fires.
 
 This project lets NightCoop players share an occupied driver seat in either direction and share driving control with an explicit priority order. It is built for the same setup as the Equipment-EX bridge: Cyberpunk 2077 2.5 and NightCoop 0.2.2-beta.
 

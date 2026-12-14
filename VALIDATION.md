@@ -1,10 +1,10 @@
 # Validation plan
 
-Current status: **v0.3.5, compiled and statically checked. The 0.3.4 seat sharing is live tested; the 0.3.5 bind hint is pending live testing.**
+Current status: **v0.3.5, compiled, statically checked and live tested.**
 
 0.3.4 fixed the 0.3.3 `EntityIsMine` argument (`EntityID`, not a vehicle object) and added the reverse direction. The car owner has priority: the host in the host's car, the guest in the guest's car. NightCoop's current vehicle leader is the simulation authority; the other player forwards input to it. Each client logs `authority gate:` or `follower gate:` once per second while mounted.
 
-0.3.5 makes the hint follow the actual CET bind through `GetBind`. Binding V shows “Press V”; rebinding updates the hint. The input label is “Share the driver seat” without a hardcoded F. CET has no default-binding API, so a new install still needs one bind in CET -> Bindings -> Inputs; F is recommended, and an unbound input shows a bind prompt.
+0.3.5 makes the hint follow the actual CET bind through `GetBind`. Binding V shows “Press V”; rebinding updates the hint. The input label is “Share the driver seat” without a hardcoded F. CET has no default-binding API, so a new install still needs one bind in CET -> Bindings -> Inputs; F is recommended, and an unbound input shows a bind prompt. Live testing on 2026-12-14 confirmed the hint follows the bound key and the input fires.
 
 ## Completed checks
 
@@ -123,6 +123,8 @@ Live co-op on 2026-12-14 passed in both directions:
 The detailed checklist below is kept for the next regression run.
 
 ## 0.3.5 bind hint test
+
+Live result on 2026-12-14: passed. The hint followed the bound key and the input fired.
 
 1. Bind the input to V in CET -> Bindings -> Inputs.
 2. Stand at the driver's side of a partner's occupied car. The hint must say “Press V: ...”.

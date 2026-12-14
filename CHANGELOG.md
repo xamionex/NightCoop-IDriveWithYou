@@ -6,6 +6,7 @@
 - The input label is now “Share the driver seat” without a hardcoded `(F)`. The input id is unchanged, so existing bindings stay.
 - When the input is unbound, the hint asks for a bind and recommends F. CET has no default-binding API, so the mod cannot set the binding itself; one bind in CET -> Bindings -> Inputs is still required.
 - Added smoke coverage for the “Press V” hint and the unbound prompt.
+- Live tested on 2026-12-14: the hint followed the bound key and the input fired.
 
 ## 0.3.4
 
