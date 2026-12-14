@@ -1,0 +1,132 @@
+[size=4][b]NightCoop-IDriveWithYou[/b][/size]
+An unofficial NightCoop addon that lets two players share an occupied driver seat in either direction.
+
+It lets a guest enter the host's occupied driver seat, and the host enter a guest's occupied driver seat. The car owner keeps driving priority, and the other player takes over while the owner is idle. NightCoop's current vehicle leader runs the simulation; the follower's throttle, brake and steering are forwarded to it.
+
+Current release: [b]v0.3.5[/b] for [b]Cyberpunk 2077 2.5[/b] and [b]NightCoop 0.2.2-beta[/b] (protocol 3).
+The input is a CET Input named [b]Share the driver seat[/b]. Its hint follows the key currently bound.
+
+[size=4][b]What it does[/b][/size]
+
+- Lets a guest share the host's occupied driver seat.
+- Lets the host share a guest's occupied driver seat.
+- Uses a direct mount, so the vanilla driver-door action NightCoop refuses while a body occupies the seat is bypassed.
+- Gives the vehicle owner driving priority: the host in the host's car, the guest in the guest's car.
+- Gives the other player control when the owner is idle.
+- Uses NightCoop's current vehicle leader as the simulation authority. The follower sends input to the leader, which writes it into the vehicle's input fields.
+- Keeps the host as the owner of the host's car and the guest as the owner of the guest's car; NightCoop's mirror stream continues on the other machine.
+- Works with the normal in-game door prompt for empty cars and passenger seats.
+- Does not replace NightCoop.dll, so the Equipment-EX bridge can stay installed.
+- v1 scope is cars and bikes with a player at the wheel. NPC-driven cars, tanks and AVs keep NightCoop's normal behavior.
+
+The input only fires while the local player is on foot, on the driver's side of the partner vehicle, within 3.5 m. Bikes skip the side check.
+Only throttle, brake and steering are forwarded. Handbrake and other vehicle actions are not part of this release.
+Every player needs the same version of this mod. NightCoop registers it with [b]NeededByAll[/b] and protocol 3.
+
+[size=4][b]Requirements[/b][/size]
+
+- Cyberpunk 2077 2.5
+- NightCoop 0.2.2-beta for game 2.5, installed on every player
+- RED4ext, installed by NightCoop
+- Cyber Engine Tweaks, installed on every player
+- The same version of this mod on every player
+
+The Equipment-EX bridge is optional. This addon does not change NightCoop.dll and does not touch the bridge's patched DLL, .ewex section or scripts.
+
+[size=5][b]Installation[/b][/size]
+
+[size=4][b]Vortex or Amethyst[/b][/size]
+1. Fully close Cyberpunk 2077.
+2. Install NightCoop 0.2.2-beta, RED4ext and Cyber Engine Tweaks first.
+3. Install the v0.3.5 ZIP on every player and deploy. There are no FOMOD variants.
+4. Restart every participating game.
+
+Keep the Equipment-EX bridge installed if you use it. There is no NightCoop DLL replacement in this package.
+
+[size=4][b]Manual[/b][/size]
+1. Fully close Cyberpunk 2077.
+2. Copy the [b][u]contents[/u][/b] of the package's payload folder into the game root, accepting replacements.
+   Do not copy payload itself or the fomod folder.
+3. Install the same package on every player.
+4. Start the game and check the CET console for a v0.3.5 active line and a plugin native ready line for 0.3.5.
+
+The game root is the folder containing bin, r6 and red4ext.
+Do not extract into a second nested Cyberpunk 2077 folder.
+
+[size=4][b]Use[/b][/size]
+
+1. In CET -> Bindings -> [b]Inputs[/b] -> NightCoop Driver Seat Share, bind [b]Share the driver seat[/b] once. F is recommended. CET has no default-binding API, so this one-time bind is required.
+2. Guest entering the host's car: the host sits in its own driver seat and stays there. The guest stands on the driver's side of the host car, waits for the [i]Press key: shared driver seat[/i] hint, and presses the bound key.
+3. Host entering the guest's car: the guest sits in its own driver seat and stays there. The host stands on the driver's side of the guest car, waits for the [i]Press key: share name's driver seat[/i] hint, and presses the bound key.
+4. Hold throttle, brake or steering. The car owner keeps priority; the other player drives while the owner is idle.
+5. The hint follows the current bind. Bind V and it says Press V; rebind and it changes; unbind and it asks for a bind and recommends F.
+
+[size=4][b]Driving priority[/b][/size]
+
+- Host's car: the host has priority. The guest drives when the host is idle.
+- Guest's car: the guest has priority. The host drives when the guest is idle.
+- The priority order starts with the vehicle owner, then the other occupant by seat-entry order.
+- NightCoop's current vehicle leader is the simulation authority. If NightCoop hands the lead to the other machine, the addon follows the new leader; the owner still keeps priority.
+- The owner's input has a 0.20 s grace after release, so a brief pause does not hand control away.
+
+The host's simulation stays authoritative in the host's car and the guest's in the guest's car while NightCoop keeps them as the leader. A follower's input takes one network hop to the leader and the result takes another hop back.
+
+[size=4][b]Status and known issues[/b][/size]
+
+The 0.3.4 seat sharing passed live co-op on 2026-12-14 in both directions: guest into the host's car and host into the guest's car, with owner-first control and no crash. The 0.3.5 bind hint passed live on 2026-12-14: the hint followed the bound key and the input fired. The Equipment-EX bridge stayed installed.
+
+Known limitations:
+
+- Body hiding relies on NightCoop's one-player-per-seat behavior. A client-side shim is not implemented.
+- Shared driving is remote control of the leader's car; network latency is felt.
+- Only throttle, brake and steering are forwarded.
+- Bikes are supported on paper; the one-seat camera and lean behavior still need more testing.
+- NPC-driven quest cars, tanks and AVs are not shared.
+- The input only fires on the driver's side within 3.5 m; a rear-left door is not distinguished from the driver door.
+- Other mods that rewrite the same vehicle input fields can conflict.
+- The plugin pins game 2.5 input offsets and the RED4ext hook hash. A game update needs a new port.
+- Protocol 3 requires the same build on every player.
+- CET requires a one-time bind. The mod cannot set a default binding.
+
+[size=4][b]FAQ[/b][/size]
+
+[b]Do I need the Equipment-EX bridge?[/b]
+
+No. The bridge is optional. This addon does not replace NightCoop.dll, so the bridge and its patched DLL can stay installed.
+
+[b]Does the host stay the vehicle owner?[/b]
+
+The vehicle owner keeps priority. NightCoop's current leader runs the simulation: the host leads the host's car and the guest leads the guest's car while NightCoop keeps them as the leader. If NightCoop hands the lead to the other machine, the addon follows it, and the owner still has priority.
+
+[b]Can I use V instead of F?[/b]
+
+Yes. Bind V in CET -> Bindings -> Inputs, and the hint says Press V. F is only the recommendation for a new install. CET does not let a mod set a default binding.
+
+[b]Can I enter an empty car or a passenger seat?[/b]
+
+Use the normal in-game door prompt. This input is only for a partner's occupied driver seat.
+
+[b]What happens when the owner gets up?[/b]
+
+NightCoop's normal vehicle handover runs. The addon follows the current leader and keeps the owner priority while the owner is still the vehicle's home player.
+
+[b]Does it work with bikes?[/b]
+
+It is enabled for bikes. The driver-side check is skipped for bikes. The one-seat camera and lean behavior need more live testing.
+
+[b][size=4]Unofficial project[/size][/b]
+
+This is an independent community project.
+It is not affiliated with or endorsed by the NightCoop or Cyberpunk 2077 creators.
+
+NightCoop and Cyberpunk 2077 remain their authors' work.
+The Equipment-EX bridge is optional and is not modified by this addon.
+
+[b][size=4]Developed with AI assistance.[/size][/b]
+Source and verification files: https://github.com/xamionex/NightCoop-IDriveWithYou
+
+Verified build: NightCoopIDriveWithYou.dll
+SHA256: 5D98C26D77E387D3BA5E0329CE74C2D293E778C5670F6BAB3C2DAD2E43BDEA55
+
+Runtime package v0.3.5
+SHA256: 5B752F4627188B69AA71B93F84EA1BF673A17355E4BD88C9DFC4082B473162A0
