@@ -1,0 +1,1703 @@
+local P = require('protocol')
+local Prio = require('priority')
+local C = require('config')
+
+local ID = 'eulaliaworks.idrivewithyou'
+local MOD_NAME = 'NightCoop Driver Seat Share'
+local MOD_VERSION = '0.3.4'
+local PROTOCOL = P.PROTOCOL
+local FLAGS = 1 + 256 + 512 -- NeededByAll | UsesChannels | UsesSharedState
+
+local DRIVER_SEAT = 'seat_front_left'
+local BIT_DOWN = 2
+local BIT_VEHICLE = 8
+local BIT_WHEEL = 16
+local BIT_SCENE = 32
+local BIT_LINK_LOST = 128
+
+local FORCE_MOUNT_RADIUS = 3.5
+local FORCE_MOUNT_LEFT_DOT = -0.4
+local FORCE_MOUNT_COOLDOWN = 1.5
+
+-- Resolve the plugin natives once at module load. CET's custom environment may
+-- hide _G, while the native names themselves and the Game table remain usable.
+local PLUGIN_NATIVES = {
+    IDWY_SetLocalVehicle = IDWY_SetLocalVehicle,
+    IDWY_ClearLocalVehicle = IDWY_ClearLocalVehicle,
+    IDWY_SetRemoteInput = IDWY_SetRemoteInput,
+    IDWY_GetLocalThrottle = IDWY_GetLocalThrottle,
+    IDWY_GetLocalBrake = IDWY_GetLocalBrake,
+    IDWY_GetLocalSteer = IDWY_GetLocalSteer,
+    IDWY_GetInputValid = IDWY_GetInputValid,
+    IDWY_GetInputAgeMs = IDWY_GetInputAgeMs,
+    IDWY_GetHookCount = IDWY_GetHookCount,
+    IDWY_GetApplyCount = IDWY_GetApplyCount,
+    IDWY_IsHookInstalled = IDWY_IsHookInstalled,
+    IDWY_GetVersion = IDWY_GetVersion,
+}
+
+local M = {
+    wall_start = os.time(),
+    elapsed = 0,
+    next_poll = 0,
+    next_register = 0,
+    next_follower_send = 0,
+    next_control = 0,
+    registered = false,
+    plugin_seen = false,
+    plugin_missing_logged = false,
+    next_plugin_check = 0,
+    session = false,
+    is_host = false,
+    local_peer = -1,
+    peers = {},
+    local_vehicle = nil,
+    local_vehicle_hash = 0,
+    local_seat = nil,
+    local_ownership = nil,
+    local_is_authority = false,
+    leader_peer = nil,
+    priority_peer = nil,
+    offers = {},
+    offer_active = false,
+    next_offer = 0,
+    next_role = 0,
+    sharing = false,
+    follower_sequence = 0,
+    leader_share_on = false,
+    leader_controller = -1,
+    leader_control_rev = -1,
+    leader_control_at = -1,
+    leader_control_payload = nil,
+    leader_order = {},
+    order = { 0 },
+    inputs = {},
+    last_input_sequence = {},
+    controller = nil,
+    owner_hold_until = 0,
+    authority_vehicle_hash = 0,
+    control_rev = 1,
+    last_control = nil,
+    last_hud_controller = nil,
+    sdk_share_state = nil,
+    sdk_share_last_try = 0,
+    hint_target_hash = 0,
+    next_hint = 0,
+    last_force_mount = 0,
+    next_follower_debug = 0,
+    next_authority_debug = 0,
+    logged = {},
+    errors = {},
+}
+
+local function log(message)
+    print('[IDWY] ' .. tostring(message))
+end
+
+local function log_once(key, message)
+    if M.logged[key] then
+        return
+    end
+    M.logged[key] = true
+    log(message)
+end
+
+local function protect(key, fn)
+    local ok, err = pcall(fn)
+    if not ok then
+        local text = tostring(err)
+        if M.errors[key] ~= text then
+            M.errors[key] = text
+            log(key .. ': ' .. text)
+        end
+    end
+    return ok
+end
+
+local function call(fn, ...)
+    if fn == nil then
+        return nil
+    end
+    local ok, result = pcall(fn, ...)
+    if not ok then
+        return nil
+    end
+    return result
+end
+
+-- NightCoop's SDK natives take EntityID, not a vehicle object. The plain call()
+-- helper hides a bad argument as nil, so SDK calls that matter use this variant
+-- and log the real pcall error once.
+local function sdk_call(key, fn, ...)
+    if fn == nil then
+        return nil
+    end
+    local ok, result = pcall(fn, ...)
+    if not ok then
+        log_once('sdk-error-' .. key, 'SDK call failed: ' .. key .. ': ' .. tostring(result))
+        return nil
+    end
+    return result
+end
+
+local function entity_id_of(vehicle)
+    if vehicle == nil then
+        return nil
+    end
+    local ok, value = pcall(function()
+        return vehicle:GetEntityID()
+    end)
+    if ok then
+        return value
+    end
+    return nil
+end
+
+local function entity_is_mine(entity_id)
+    if entity_id == nil then
+        return nil
+    end
+    local value = sdk_call('EntityIsMine', NightCoopSdk.EntityIsMine, entity_id)
+    if value == nil then
+        return nil
+    end
+    return tonumber(value)
+end
+
+local function entity_leader(entity_id)
+    if entity_id == nil then
+        return nil
+    end
+    local value = sdk_call('EntityLeader', NightCoopSdk.EntityLeader, entity_id)
+    if value == nil then
+        return nil
+    end
+    return tonumber(value)
+end
+
+local function resolve_plugin_native(name)
+    local fn = PLUGIN_NATIVES[name]
+    if fn ~= nil then
+        return fn
+    end
+
+    -- CET runs mods in a custom environment and does not expose _G. Try the
+    -- function environment first, then the Game table, which resolves native
+    -- globals registered by RED4ext plugins.
+    if type(getfenv) == 'function' then
+        local ok, env = pcall(getfenv, 1)
+        if ok and env ~= nil then
+            fn = env[name]
+        end
+    end
+
+    if fn == nil and Game ~= nil then
+        local ok, value = pcall(function()
+            return Game[name]
+        end)
+        if ok then
+            fn = value
+        end
+    end
+
+    if fn ~= nil then
+        PLUGIN_NATIVES[name] = fn
+    end
+    return fn
+end
+
+local function plugin_call(name, ...)
+    local fn = resolve_plugin_native(name)
+    if fn == nil then
+        log_once('native-missing-' .. name, 'native not resolved: ' .. name)
+        return nil
+    end
+
+    local ok, result = pcall(fn, ...)
+    if not ok then
+        log_once('native-error-' .. name, 'native call failed: ' .. name .. ': ' .. tostring(result))
+        return nil
+    end
+    return result
+end
+
+local function is_defined(value)
+    if value == nil then
+        return false
+    end
+
+    local ok, result = pcall(IsDefined, value)
+    if ok then
+        return result == true
+    end
+    return true
+end
+
+local function hasbit(value, mask)
+    if value == nil or value < 0 then
+        return false
+    end
+    return math.floor(value / mask) % 2 == 1
+end
+
+local function cname_text(value)
+    if value == nil then
+        return nil
+    end
+    if type(value) == 'string' then
+        return value
+    end
+
+    local ok, text = pcall(function()
+        return value.value
+    end)
+    if ok and type(text) == 'string' and text ~= '' then
+        return text
+    end
+
+    local fallback = tostring(value)
+    if fallback and fallback ~= '' then
+        return fallback
+    end
+    return nil
+end
+
+local function entity_hash(entity_id)
+    if entity_id == nil then
+        return 0
+    end
+
+    local ok, hash = pcall(function()
+        return entity_id.hash
+    end)
+    if ok and hash then
+        return hash
+    end
+    return 0
+end
+
+local function same_entity(left, right)
+    if left == nil or right == nil then
+        return false
+    end
+    return entity_hash(left) ~= 0 and entity_hash(left) == entity_hash(right)
+end
+
+local function entity_of_ref(ref)
+    if ref == nil then
+        return nil
+    end
+    return sdk_call('EntityOfRef', NightCoopSdk.EntityOfRef, ref)
+end
+
+local function partner_vehicle_ref(peer)
+    return sdk_call('PartnerVehicle', NightCoopSdk.PartnerVehicle, peer)
+end
+
+local function partner_flags(peer)
+    local value = sdk_call('PartnerFlags', NightCoopSdk.PartnerFlags, peer)
+    if value == nil then
+        return -1
+    end
+    return tonumber(value) or -1
+end
+
+local function peer_in_world(peer)
+    return call(NightCoopSdk.PeerInOurWorld, peer) == true
+end
+
+local function host_share_state_on()
+    if NightCoopSdk == nil then
+        return false
+    end
+    return call(NightCoopSdk.GetState, ID, 'share_driver_seat') == '1'
+end
+
+local function peer_has_mod(peer)
+    return call(NightCoopSdk.PeerHasMod, ID, peer) == 1
+end
+
+local function partner_in_vehicle(vehicle_id)
+    if vehicle_id == nil then
+        return nil
+    end
+
+    local function matches(peer)
+        if peer == M.local_peer then
+            return nil
+        end
+        if not peer_in_world(peer) or not peer_has_mod(peer) then
+            return nil
+        end
+        local other = entity_of_ref(partner_vehicle_ref(peer))
+        if other ~= nil and same_entity(other, vehicle_id) then
+            return peer
+        end
+        return nil
+    end
+
+    for _, peer in ipairs(M.peers) do
+        local found = matches(peer)
+        if found ~= nil then
+            return found
+        end
+    end
+
+    -- A guest's Peers() list is not guaranteed to include the host at 0.
+    if not M.is_host and M.local_peer ~= 0 then
+        return matches(0)
+    end
+
+    return nil
+end
+
+local function is_supported_vehicle(vehicle)
+    if not is_defined(vehicle) then
+        return false
+    end
+
+    local ok, is_av = pcall(function()
+        return vehicle:IsA('vehicleAVBaseObject')
+    end)
+    if ok and is_av then
+        return false
+    end
+
+    local ok2, is_tank = pcall(function()
+        return vehicle:IsA('vehicleTankBaseObject')
+    end)
+    if ok2 and is_tank then
+        return false
+    end
+
+    return true
+end
+
+local function vehicle_is_automated(vehicle)
+    if not is_defined(vehicle) then
+        return true
+    end
+
+    local ok, auto = pcall(function()
+        return vehicle:IsAutoDriveModeEnabled()
+    end)
+    if ok and auto then
+        return true
+    end
+
+    local ok2, scene = pcall(function()
+        return vehicle:IsPerformingSceneAnimation()
+    end)
+    if ok2 and scene then
+        return true
+    end
+
+    return false
+end
+
+local function send(to, channel, data, reliable)
+    local result = call(NightCoopSdk.Send, ID, to, channel, data, reliable)
+    if result == nil then
+        return -1
+    end
+    return tonumber(result) or -1
+end
+
+local function show_message(text)
+    call(NightCoopSdk.ShowMessage, ID, text, 2.0, 0)
+end
+
+local function local_player()
+    return Game.GetPlayer()
+end
+
+local function is_local_player(puppet)
+    local player = local_player()
+    if not is_defined(player) or not is_defined(puppet) then
+        return false
+    end
+    return same_entity(player:GetEntityID(), puppet:GetEntityID())
+end
+
+local function mounted_vehicle(player)
+    if not is_defined(player) then
+        return nil
+    end
+
+    local ok, vehicle = pcall(function()
+        return player:GetMountedVehicle()
+    end)
+    if ok and is_defined(vehicle) then
+        return vehicle
+    end
+
+    local ok2, vehicle2 = pcall(function()
+        return Game.GetMountedVehicle(player)
+    end)
+    if ok2 and is_defined(vehicle2) then
+        return vehicle2
+    end
+
+    return nil
+end
+
+local function mounted_seat(vehicle, player)
+    if not is_defined(vehicle) or not is_defined(player) then
+        return nil
+    end
+
+    local ok, seat = pcall(function()
+        return vehicle:GetSlotIdForMountedObject(player)
+    end)
+    if ok and seat ~= nil then
+        local text = cname_text(seat)
+        if text and text ~= '' and text ~= 'None' then
+            return text
+        end
+    end
+
+    return M.local_seat
+end
+
+local function vehicle_share_geometry(player, vehicle)
+    local ok, player_pos = pcall(function()
+        return player:GetWorldPosition()
+    end)
+    if not ok or player_pos == nil then
+        return nil, nil
+    end
+
+    local ok2, vehicle_pos = pcall(function()
+        return vehicle:GetWorldPosition()
+    end)
+    if not ok2 or vehicle_pos == nil then
+        return nil, nil
+    end
+
+    local ok3, right = pcall(function()
+        return vehicle:GetWorldRight()
+    end)
+    if not ok3 or right == nil then
+        return nil, nil
+    end
+
+    local dx = (player_pos.x or 0) - (vehicle_pos.x or 0)
+    local dy = (player_pos.y or 0) - (vehicle_pos.y or 0)
+    local dz = (player_pos.z or 0) - (vehicle_pos.z or 0)
+    local dot = dx * (right.x or 0) + dy * (right.y or 0) + dz * (right.z or 0)
+    return dx * dx + dy * dy + dz * dz, dot
+end
+
+local function share_candidate(peer, player)
+    local flags = partner_flags(peer)
+    if flags < 0 then
+        return nil
+    end
+    if hasbit(flags, BIT_DOWN)
+        or hasbit(flags, BIT_SCENE)
+        or hasbit(flags, BIT_LINK_LOST)
+        or not hasbit(flags, BIT_VEHICLE)
+        or not hasbit(flags, BIT_WHEEL) then
+        return nil
+    end
+
+    local vehicle_id = entity_of_ref(partner_vehicle_ref(peer))
+    local hash = entity_hash(vehicle_id)
+    if hash == 0 then
+        return nil
+    end
+    local vehicle = Game.FindEntityByID(vehicle_id)
+    if not is_defined(vehicle) or not is_supported_vehicle(vehicle) then
+        return nil
+    end
+
+    local distance_squared, side_dot = vehicle_share_geometry(player, vehicle)
+    if distance_squared == nil then
+        return nil
+    end
+    if distance_squared > FORCE_MOUNT_RADIUS * FORCE_MOUNT_RADIUS then
+        return nil
+    end
+
+    local ok_bike, is_bike = pcall(function()
+        return vehicle:IsA('vehicleBikeBaseObject')
+    end)
+    if not (ok_bike and is_bike) and side_dot > FORCE_MOUNT_LEFT_DOT then
+        return nil
+    end
+
+    return vehicle, hash, distance_squared
+end
+
+local function share_target_for_local()
+    if not C.values.share_driver_seat then
+        return nil
+    end
+    if not M.registered or not M.session then
+        return nil
+    end
+
+    local player = local_player()
+    if not is_defined(player) or is_defined(mounted_vehicle(player)) then
+        return nil
+    end
+
+    local candidates = {}
+    if M.is_host then
+        -- The host enters an offering guest's occupied driver seat.
+        for _, peer in ipairs(M.peers) do
+            local offered_at = M.offers[peer]
+            if offered_at ~= nil
+                and (M.elapsed - offered_at) <= 3.0
+                and peer_in_world(peer)
+                and peer_has_mod(peer) then
+                candidates[#candidates + 1] = peer
+            end
+        end
+    else
+        -- The guest enters the host's occupied driver seat.
+        if M.leader_share_on
+            and host_share_state_on()
+            and M.leader_control_at >= 0
+            and (M.elapsed - M.leader_control_at) <= 3.0
+            and peer_in_world(0)
+            and peer_has_mod(0) then
+            candidates[1] = 0
+        end
+    end
+
+    local best_peer, best_vehicle, best_hash, best_distance = nil, nil, nil, nil
+    for _, peer in ipairs(candidates) do
+        local vehicle, hash, distance_squared = share_candidate(peer, player)
+        if vehicle ~= nil and (best_distance == nil or distance_squared < best_distance) then
+            best_peer = peer
+            best_vehicle = vehicle
+            best_hash = hash
+            best_distance = distance_squared
+        end
+    end
+
+    return best_peer, best_vehicle, best_hash
+end
+
+local function refresh_share_hint()
+    local peer, vehicle, hash = share_target_for_local()
+    if vehicle == nil then
+        M.hint_target_hash = 0
+        return
+    end
+    if M.hint_target_hash ~= hash then
+        M.hint_target_hash = hash
+        local text = 'Press F: shared driver seat'
+        if M.is_host and peer ~= nil then
+            local name = call(NightCoopSdk.PeerName, peer)
+            if name and name ~= '' then
+                text = 'Press F: share ' .. tostring(name) .. "'s driver seat"
+            end
+        end
+        show_message(text)
+    end
+end
+
+local function force_mount_from_input()
+    local peer = share_target_for_local()
+    if peer == nil then
+        log_once('share-input-outside', 'share input ignored: no ready shared driver seat')
+        return
+    end
+    if M.elapsed < M.last_force_mount then
+        return
+    end
+    M.last_force_mount = M.elapsed + FORCE_MOUNT_COOLDOWN
+
+    local target = peer
+    local ok, fn = pcall(function()
+        return Game.IDWY_ForceDriverMountPeer
+    end)
+    if not ok or type(fn) ~= 'function' then
+        if target == 0 then
+            local ok_old, old = pcall(function()
+                return Game.IDWY_ForceDriverMount
+            end)
+            if ok_old and type(old) == 'function' then
+                fn = old
+                target = nil
+            end
+        end
+    end
+    if type(fn) ~= 'function' then
+        log_once('share-input-missing', 'share input: Game.IDWY_ForceDriverMountPeer is not available')
+        return
+    end
+
+    local ok_call, result
+    if target == nil then
+        ok_call, result = pcall(fn)
+    else
+        ok_call, result = pcall(fn, target)
+    end
+    if ok_call then
+        log('share input: direct mount requested peer=' .. tostring(peer)
+            .. ' (' .. tostring(result) .. ')')
+    else
+        log_once('share-input-error', 'share input failed: ' .. tostring(result))
+    end
+end
+
+-- CET requires inputs at root level, outside any event. Use registerInput, not
+-- registerHotkey: a hotkey on F can be suppressed while the game's F binding is
+-- held, and Inputs are shown in their own group in CET Bindings.
+if type(registerInput) == 'function' then
+    registerInput('idwy_share_driver_seat', 'Share the driver seat (F)', function(down)
+        if down then
+            protect('share input', force_mount_from_input)
+        end
+    end)
+    log('share input registered: bind it to F in CET Bindings > Inputs')
+else
+    log('CET registerInput is unavailable; the share input is disabled')
+end
+
+local function read_plugin_input()
+    local valid = plugin_call('IDWY_GetInputValid') == true
+    if not valid then
+        return { valid = false, throttle = 0, brake = 0, steer = 0 }
+    end
+
+    return {
+        valid = true,
+        throttle = tonumber(plugin_call('IDWY_GetLocalThrottle')) or 0,
+        brake = tonumber(plugin_call('IDWY_GetLocalBrake')) or 0,
+        steer = tonumber(plugin_call('IDWY_GetLocalSteer')) or 0,
+    }
+end
+
+local function publish_share_state(share_on)
+    share_on = share_on == true
+    if not M.is_host then
+        return
+    end
+    if M.sdk_share_state == share_on then
+        return
+    end
+    if M.elapsed < M.sdk_share_last_try then
+        return
+    end
+
+    if NightCoopSdk == nil then
+        return
+    end
+
+    local value = share_on and '1' or '0'
+    local result = sdk_call('SetState', NightCoopSdk.SetState, ID, 'share_driver_seat', value)
+    if result ~= nil and tonumber(result) >= 0 then
+        M.sdk_share_state = share_on
+        M.sdk_share_last_try = 0
+        log('SDK share state ' .. (share_on and 'on' or 'off'))
+    else
+        M.sdk_share_last_try = M.elapsed + 1.0
+        log_once('share-state-error', 'SDK share state write failed: ' .. tostring(result))
+    end
+end
+
+-- A guest offers its own occupied driver seat to the host. The host cannot read
+-- a guest's shared state, so the offer travels on its own channel.
+local function update_offer(active)
+    if M.is_host then
+        return
+    end
+    active = active == true
+    if not active and not M.offer_active then
+        return
+    end
+    if M.elapsed < M.next_offer then
+        return
+    end
+
+    M.next_offer = M.elapsed + (1.0 / (C.values.offer_hz or 2.0))
+    local result = send(0, P.CH_SHARE, P.encode_offer(active), true)
+    if result >= 0 then
+        if M.offer_active ~= active then
+            log('seat offer ' .. (active and 'on' or 'off'))
+        end
+        M.offer_active = active
+    end
+end
+
+local function reset_leader_control()
+    M.leader_share_on = false
+    M.leader_controller = -1
+    M.leader_control_rev = -1
+    M.leader_control_at = -1
+    M.leader_control_payload = nil
+    M.leader_order = {}
+    M.sharing = false
+end
+
+-- EntityIsMine is NightCoop's ownership call: 1 is ours, 0 is a partner's,
+-- -7 is a local entity NightCoop does not sync. The owner of a shared vehicle
+-- is its authority: the host in the host's car, the guest in the guest's car.
+local function refresh_role()
+    if M.elapsed < M.next_role then
+        return
+    end
+    M.next_role = M.elapsed + 0.1
+
+    local vehicle = M.local_vehicle
+    if not is_defined(vehicle) then
+        if M.local_is_authority or M.leader_peer ~= nil then
+            reset_leader_control()
+            M.order = { M.local_peer or 0 }
+            M.inputs = {}
+            M.last_input_sequence = {}
+        end
+        M.local_ownership = nil
+        M.local_is_authority = false
+        M.leader_peer = nil
+        M.priority_peer = nil
+        return
+    end
+
+    local vehicle_id = entity_id_of(vehicle)
+    local ownership = entity_is_mine(vehicle_id)
+    local leader = entity_leader(vehicle_id)
+    local partner = partner_in_vehicle(vehicle_id)
+
+    -- The priority owner is the vehicle's home player: ours when EntityIsMine
+    -- says 1, otherwise the partner in the same vehicle.
+    local priority_peer = nil
+    if ownership == 1 then
+        priority_peer = M.local_peer
+    elseif ownership == 0 then
+        priority_peer = partner
+        if priority_peer == nil
+            and leader ~= nil
+            and leader >= 0
+            and leader ~= M.local_peer then
+            priority_peer = leader
+        end
+    elseif ownership == -7 then
+        priority_peer = M.local_peer
+    end
+    if priority_peer == nil then
+        if ownership == nil and not M.is_host then
+            priority_peer = 0
+        else
+            priority_peer = M.local_peer
+        end
+    end
+
+    -- The simulation authority is NightCoop's current leader. Ownership is the
+    -- fallback when NightCoop has no leader (a local, unsynced entity).
+    local authority = false
+    local leader_peer = nil
+    if ownership == nil then
+        log_once('ownership-unknown', 'EntityIsMine is unavailable; using the host/guest fallback')
+        if M.is_host then
+            authority = true
+            leader_peer = M.local_peer
+            priority_peer = M.local_peer
+        else
+            authority = false
+            leader_peer = 0
+            priority_peer = 0
+        end
+    elseif leader ~= nil and leader >= 0 then
+        if leader == M.local_peer then
+            authority = true
+            leader_peer = M.local_peer
+        else
+            authority = false
+            leader_peer = leader
+        end
+    elseif ownership == 1 or ownership == -7 then
+        authority = true
+        leader_peer = M.local_peer
+    else
+        authority = false
+        leader_peer = priority_peer
+    end
+
+    local changed = (M.local_is_authority ~= authority)
+        or (M.leader_peer ~= leader_peer)
+        or (M.priority_peer ~= priority_peer)
+    M.local_ownership = ownership
+    M.local_is_authority = authority
+    M.leader_peer = leader_peer
+    M.priority_peer = priority_peer
+
+    if changed then
+        reset_leader_control()
+        M.order = { priority_peer or M.local_peer or 0 }
+        M.inputs = {}
+        M.last_input_sequence = {}
+        M.controller = nil
+        M.authority_vehicle_hash = 0
+        M.last_control = nil
+        if not authority then
+            if M.is_host then
+                publish_share_state(false)
+            else
+                update_offer(false)
+            end
+        end
+    end
+end
+
+local function reset_session(in_session)
+    publish_share_state(false)
+    update_offer(false)
+    M.session = in_session
+    M.inputs = {}
+    M.last_input_sequence = {}
+    M.order = { 0 }
+    M.controller = nil
+    reset_leader_control()
+    M.owner_hold_until = 0
+    M.authority_vehicle_hash = 0
+    M.offer_active = false
+    M.offers = {}
+    M.local_ownership = nil
+    M.local_is_authority = false
+    M.leader_peer = nil
+    M.priority_peer = nil
+    M.local_vehicle = nil
+    M.local_vehicle_hash = 0
+    M.local_seat = nil
+    M.next_offer = 0
+    M.next_role = 0
+    M.follower_sequence = 0
+    M.next_follower_send = 0
+    M.next_control = 0
+    M.last_hud_controller = nil
+    M.last_control = nil
+    M.control_rev = 1
+    M.sdk_share_state = nil
+    M.sdk_share_last_try = 0
+    M.hint_target_hash = 0
+    M.next_hint = 0
+    M.last_force_mount = 0
+    M.next_follower_debug = 0
+    M.next_authority_debug = 0
+    plugin_call('IDWY_ClearLocalVehicle')
+    plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+end
+
+local function check_plugin_native()
+    if M.plugin_seen then
+        return true
+    end
+    if M.elapsed < M.next_plugin_check then
+        return false
+    end
+    M.next_plugin_check = M.elapsed + 2.0
+
+    local plugin_version = plugin_call('IDWY_GetVersion')
+    if plugin_version ~= nil then
+        M.plugin_seen = true
+        log('plugin native ready: ' .. tostring(plugin_version))
+        return true
+    end
+
+    if not M.plugin_missing_logged and M.elapsed >= 5.0 then
+        M.plugin_missing_logged = true
+        log('plugin native functions are not visible to CET yet')
+    end
+    return false
+end
+
+local function ensure_registered()
+    if M.registered then
+        check_plugin_native()
+        return true
+    end
+    if M.elapsed < M.next_register then
+        return false
+    end
+    M.next_register = M.elapsed + 2.0
+
+    if NightCoopSdk == nil then
+        return false
+    end
+
+    local version = call(NightCoopSdk.Version)
+    if version == nil or version <= 0 then
+        return false
+    end
+
+    local ok, result = pcall(
+        NightCoopSdk.RegisterMod,
+        ID,
+        MOD_NAME,
+        MOD_VERSION,
+        PROTOCOL,
+        FLAGS
+    )
+    if not ok then
+        log_once('register-error', 'register failed: ' .. tostring(result))
+        return false
+    end
+
+    M.registered = result == true
+    if M.registered then
+        log('registered with NightCoop SDK v' .. tostring(version))
+        check_plugin_native()
+    else
+        log_once('register-refused', 'NightCoop refused the mod registration')
+    end
+    return M.registered
+end
+
+local function update_session()
+    local in_session = call(NightCoopSdk.InSession) == true
+    if in_session ~= M.session then
+        reset_session(in_session)
+        log(in_session and 'session started' or 'session ended')
+    end
+    if not in_session then
+        return false
+    end
+
+    M.is_host = call(NightCoopSdk.IsHost) == true
+    M.local_peer = tonumber(call(NightCoopSdk.LocalPeer)) or -1
+
+    local peers = call(NightCoopSdk.Peers) or {}
+    M.peers = {}
+    for _, value in ipairs(peers) do
+        local peer = tonumber(value)
+        if peer then
+            M.peers[#M.peers + 1] = peer
+        end
+    end
+
+    return true
+end
+
+local function send_enter()
+    if M.sharing then
+        return
+    end
+
+    local leader = M.leader_peer or 0
+    local result = send(leader, P.CH_CONTROL, P.encode_enter(), true)
+    if result >= 0 then
+        M.sharing = true
+        log('reported shared driver seat entry to peer ' .. tostring(leader))
+    end
+end
+
+local function send_leave()
+    if not M.sharing then
+        return
+    end
+
+    local leader = M.leader_peer or 0
+    send(leader, P.CH_CONTROL, P.encode_leave(), true)
+    M.sharing = false
+    M.follower_sequence = 0
+    log('reported shared driver seat exit to peer ' .. tostring(leader))
+end
+
+local function refresh_local_vehicle()
+    local player = local_player()
+    if not is_defined(player) then
+        return
+    end
+
+    local vehicle = mounted_vehicle(player)
+    if is_defined(vehicle) then
+        local hash = entity_hash(vehicle:GetEntityID())
+        if hash ~= 0 and hash ~= M.local_vehicle_hash then
+            if M.sharing then
+                send_leave()
+            end
+
+            M.local_vehicle = vehicle
+            M.local_vehicle_hash = hash
+            M.local_seat = mounted_seat(vehicle, player)
+            local set_ok = plugin_call('IDWY_SetLocalVehicle', vehicle)
+            log('local vehicle 0x' .. string.format('%08x', hash)
+                .. ' seat=' .. tostring(M.local_seat)
+                .. ' plugin=' .. tostring(set_ok))
+        elseif hash == M.local_vehicle_hash and hash ~= 0 then
+            M.local_vehicle = vehicle
+            local seat = mounted_seat(vehicle, player)
+            if seat then
+                M.local_seat = seat
+            end
+        end
+        return
+    end
+
+    if M.local_vehicle_hash ~= 0 then
+        if M.sharing then
+            send_leave()
+        end
+
+        reset_leader_control()
+        M.local_vehicle = nil
+        M.local_vehicle_hash = 0
+        M.local_seat = nil
+        M.local_ownership = nil
+        M.local_is_authority = false
+        M.leader_peer = nil
+        M.priority_peer = nil
+        M.next_role = 0
+        M.order = { M.local_peer or 0 }
+        M.inputs = {}
+        M.last_input_sequence = {}
+        M.controller = nil
+        M.authority_vehicle_hash = 0
+        M.last_control = nil
+        M.last_hud_controller = nil
+        if M.is_host then
+            publish_share_state(false)
+        else
+            update_offer(false)
+        end
+        plugin_call('IDWY_ClearLocalVehicle')
+        plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+        log('local vehicle cleared')
+    end
+end
+
+local function peer_in_local_vehicle(peer)
+    if not peer_in_world(peer) or not peer_has_mod(peer) then
+        return false
+    end
+
+    local local_vehicle = M.local_vehicle
+    if not is_defined(local_vehicle) then
+        return false
+    end
+    local local_id = entity_id_of(local_vehicle)
+    if local_id == nil then
+        return false
+    end
+
+    local remote_vehicle = entity_of_ref(partner_vehicle_ref(peer))
+    if remote_vehicle == nil or not same_entity(remote_vehicle, local_id) then
+        return false
+    end
+
+    local flags = partner_flags(peer)
+    if flags >= 0 and not hasbit(flags, BIT_VEHICLE) then
+        return false
+    end
+    return true
+end
+
+local function handle_input(peer, data)
+    if not M.local_is_authority or peer == M.local_peer then
+        return
+    end
+    if not peer_in_local_vehicle(peer) then
+        log_once('input-rejected-' .. tostring(peer),
+                 'input from peer ' .. tostring(peer) .. ' rejected: not in the shared vehicle')
+        return
+    end
+
+    local packet = P.decode_input(data)
+    if not packet then
+        return
+    end
+    if not P.seq_newer(packet.seq, M.last_input_sequence[peer]) then
+        return
+    end
+
+    M.last_input_sequence[peer] = packet.seq
+    M.inputs[peer] = {
+        throttle = packet.throttle,
+        brake = packet.brake,
+        steer = packet.steer,
+        at = M.elapsed,
+    }
+
+    log_once('input-first-' .. tostring(peer),
+             'input from peer ' .. tostring(peer) .. ' accepted; seq=' .. tostring(packet.seq)
+             .. ' throttle=' .. string.format('%.2f', packet.throttle)
+             .. ' brake=' .. string.format('%.2f', packet.brake)
+             .. ' steer=' .. string.format('%.2f', packet.steer))
+
+    if not Prio.contains(M.order, peer) then
+        Prio.add(M.order, peer)
+        log('peer ' .. tostring(peer) .. ' added to driver order by input')
+    end
+end
+
+local function announce(controller)
+    if M.last_hud_controller == controller then
+        return
+    end
+    M.last_hud_controller = controller
+
+    local text
+    if controller == nil or controller < 0 then
+        text = 'No shared driver'
+    elseif controller == M.local_peer then
+        text = 'You have driving priority'
+    else
+        local name = call(NightCoopSdk.PeerName, controller)
+        if name and name ~= '' then
+            text = tostring(name) .. ' has driving priority'
+        else
+            text = 'Peer ' .. tostring(controller) .. ' has driving priority'
+        end
+    end
+
+    show_message(text)
+end
+
+local function handle_control(peer, data)
+    if M.local_is_authority then
+        if data == P.ENTER then
+            if peer ~= M.local_peer and peer_in_local_vehicle(peer) then
+                if Prio.add(M.order, peer) then
+                    log('peer ' .. tostring(peer) .. ' entered the driver order')
+                end
+            else
+                log_once('enter-rejected-' .. tostring(peer),
+                         'entry from peer ' .. tostring(peer) .. ' rejected: not in the shared vehicle')
+            end
+        elseif data == P.LEAVE then
+            if Prio.remove(M.order, peer) then
+                M.inputs[peer] = nil
+                M.last_input_sequence[peer] = nil
+                log('peer ' .. tostring(peer) .. ' left the driver order')
+            end
+        end
+        return
+    end
+
+    -- A follower accepts the authority's control state. A guest on foot still
+    -- needs the host's state for the entry hint; a host on foot uses offers.
+    local source = M.leader_peer
+    if source == nil and not M.is_host then
+        source = 0
+    end
+    if source == nil or peer ~= source then
+        return
+    end
+
+    local state = P.decode_control(data)
+    if not state then
+        return
+    end
+
+    local same_revision = state.rev == M.leader_control_rev
+    local newer_revision = P.rev_newer(state.rev, M.leader_control_rev)
+    if not same_revision and not newer_revision then
+        return
+    end
+
+    -- The authority repeats the same control state as a heartbeat. Refresh the
+    -- freshness timer without treating the packet as a new state.
+    if same_revision and data == M.leader_control_payload then
+        M.leader_control_at = M.elapsed
+        return
+    end
+
+    local first_state = M.leader_control_rev < 0
+    local state_changed = M.leader_share_on ~= state.share_on
+        or M.leader_controller ~= state.controller
+
+    M.leader_control_rev = state.rev
+    M.leader_control_at = M.elapsed
+    M.leader_control_payload = data
+    M.leader_share_on = state.share_on
+    M.leader_controller = state.controller
+    M.leader_order = state.order
+
+    if first_state or state_changed then
+        log('authority control: share=' .. tostring(state.share_on)
+            .. ' controller=' .. tostring(state.controller)
+            .. ' order=' .. table.concat(state.order, ','))
+    end
+
+    if not state.share_on and M.sharing then
+        send_leave()
+    end
+
+    announce(state.controller)
+end
+
+local function receive()
+    for _ = 1, 64 do
+        local event = call(NightCoopSdk.PollEvent, ID)
+        if event == nil or not is_defined(event) then
+            break
+        end
+
+        local kind = tonumber(event.kind)
+        if kind == 2 then
+            local peer = tonumber(event.peer)
+            local channel = tonumber(event.a)
+            local data = event.data
+            if peer and peer ~= M.local_peer and type(data) == 'string' and data ~= '' then
+                if peer_has_mod(peer) then
+                    if channel == P.CH_INPUT then
+                        protect('handle input', function()
+                            handle_input(peer, data)
+                        end)
+                    elseif channel == P.CH_CONTROL then
+                        protect('handle control', function()
+                            handle_control(peer, data)
+                        end)
+                    elseif channel == P.CH_SHARE and M.is_host then
+                        local offer = P.decode_offer(data)
+                        if offer == true then
+                            if M.offers[peer] == nil then
+                                log('peer ' .. tostring(peer) .. ' offers its driver seat')
+                            end
+                            M.offers[peer] = M.elapsed
+                        elseif offer == false then
+                            if M.offers[peer] ~= nil then
+                                log('peer ' .. tostring(peer) .. ' withdrew its driver seat offer')
+                            end
+                            M.offers[peer] = nil
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function broadcast_control(share_on, controller, order, force)
+    local state = P.encode_control(M.control_rev, share_on, controller, order)
+    local changed = state ~= M.last_control
+
+    if changed then
+        M.control_rev = (M.control_rev + 1) % 1000000
+        state = P.encode_control(M.control_rev, share_on, controller, order)
+    end
+
+    if not force and not changed and M.elapsed < M.next_control then
+        return
+    end
+
+    M.next_control = M.elapsed + (1.0 / (C.values.control_hz or 2.0))
+
+    if send(-2, P.CH_CONTROL, state, true) >= 0 then
+        M.last_control = state
+    end
+end
+
+local function prune_order()
+    Prio.ensure_owner(M.order, M.priority_peer or M.local_peer)
+
+    local index = #M.order
+    while index >= 2 do
+        local peer = M.order[index]
+        if peer ~= M.local_peer then
+            local listed = peer == 0
+            if not listed then
+                for _, candidate in ipairs(M.peers) do
+                    if candidate == peer then
+                        listed = true
+                        break
+                    end
+                end
+            end
+
+            if not listed or not peer_in_world(peer) or not peer_in_local_vehicle(peer) then
+                table.remove(M.order, index)
+                M.inputs[peer] = nil
+                M.last_input_sequence[peer] = nil
+            end
+        end
+
+        index = index - 1
+    end
+end
+
+local function authority_tick()
+    local vehicle = M.local_vehicle
+    local seat = M.local_seat
+
+    local at_wheel = is_defined(vehicle)
+        and is_supported_vehicle(vehicle)
+        and seat ~= nil
+        and string.find(seat, DRIVER_SEAT, 1, true) ~= nil
+
+    local hook_ok = plugin_call('IDWY_IsHookInstalled') == true
+    local automated = vehicle_is_automated(vehicle)
+    local share_on = at_wheel
+        and not automated
+        and hook_ok
+        and C.values.share_driver_seat
+        and M.registered
+        and M.session
+        and M.local_is_authority
+
+    if M.is_host then
+        if M.local_ownership == 1 then
+            publish_share_state(share_on)
+        else
+            publish_share_state(false)
+        end
+    elseif M.local_peer > 0 then
+        if M.local_ownership == 1 then
+            update_offer(share_on)
+        else
+            update_offer(false)
+        end
+    end
+
+    if share_on and M.local_ownership ~= nil and M.local_ownership ~= 1 then
+        log_once('authority-remote-vehicle',
+                 'authority is driving a partner vehicle; the owner keeps priority')
+    end
+
+    local owner_peer = M.priority_peer or M.local_peer or 0
+
+    if not share_on then
+        M.controller = nil
+        M.owner_hold_until = 0
+        plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+        M.inputs = {}
+        M.order = { owner_peer }
+        M.authority_vehicle_hash = 0
+        broadcast_control(false, -1, { owner_peer }, false)
+        announce(nil)
+        return
+    end
+
+    if M.authority_vehicle_hash ~= M.local_vehicle_hash then
+        M.authority_vehicle_hash = M.local_vehicle_hash
+        M.order = { owner_peer }
+        M.inputs = {}
+        M.last_input_sequence = {}
+        M.controller = nil
+        M.owner_hold_until = 0
+        log('authority vehicle changed; driver order reset')
+    end
+
+    Prio.ensure_owner(M.order, owner_peer)
+    if M.local_peer ~= owner_peer then
+        Prio.add(M.order, M.local_peer)
+    end
+    prune_order()
+
+    local raw = read_plugin_input()
+    local input_age = tonumber(plugin_call('IDWY_GetInputAgeMs')) or -1
+
+    local inputs = {}
+    for peer, input in pairs(M.inputs) do
+        inputs[peer] = input
+    end
+    inputs[M.local_peer] = {
+        throttle = raw.throttle,
+        brake = raw.brake,
+        steer = raw.steer,
+        at = M.elapsed,
+    }
+
+    local owner_input = inputs[owner_peer]
+    local owner_age = -1
+    if owner_input ~= nil then
+        owner_age = M.elapsed - owner_input.at
+    end
+    local owner_active = owner_input ~= nil
+        and owner_age <= (C.values.input_timeout or 0.35)
+        and Prio.has_input(owner_input.throttle, owner_input.brake, owner_input.steer,
+                           C.values.input_deadzone)
+
+    if owner_active then
+        M.owner_hold_until = M.elapsed + (C.values.owner_idle_grace or 0.20)
+    end
+
+    M.controller = Prio.select_priority(M.order, inputs, M.elapsed, C.values, M.owner_hold_until)
+
+    if M.controller and M.controller ~= M.local_peer then
+        local input = M.inputs[M.controller]
+        if input == nil then
+            M.controller = nil
+        else
+            plugin_call('IDWY_SetRemoteInput', input.throttle, input.brake, input.steer, true)
+            log_once('remote-apply', 'authority is applying remote input')
+        end
+    else
+        plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+    end
+
+    if M.elapsed >= M.next_authority_debug then
+        M.next_authority_debug = M.elapsed + 1.0
+        local hook_count = tonumber(plugin_call('IDWY_GetHookCount')) or -1
+        local apply_count = tonumber(plugin_call('IDWY_GetApplyCount')) or -1
+        log('authority gate: role=authority'
+            .. ' own=' .. tostring(M.local_ownership)
+            .. ' leader=' .. tostring(M.leader_peer)
+            .. ' owner=' .. tostring(M.priority_peer)
+            .. ' share=on valid=' .. tostring(raw.valid)
+            .. ' input_age_ms=' .. tostring(input_age)
+            .. ' owner_age=' .. string.format('%.2f', owner_age)
+            .. ' active=' .. tostring(owner_active)
+            .. ' controller=' .. tostring(M.controller or -1)
+            .. ' order=' .. table.concat(M.order, ',')
+            .. ' remote=' .. tostring(M.controller ~= nil and M.controller ~= M.local_peer)
+            .. ' hook=' .. tostring(hook_count)
+            .. ' apply=' .. tostring(apply_count))
+    end
+
+    broadcast_control(share_on, M.controller or -1, M.order, false)
+    announce(M.controller)
+end
+
+local function follower_tick()
+    local vehicle = M.local_vehicle
+    local seat = M.local_seat
+
+    local at_wheel = is_defined(vehicle)
+        and is_supported_vehicle(vehicle)
+        and seat ~= nil
+        and string.find(seat, DRIVER_SEAT, 1, true) ~= nil
+
+    local hook_ok = plugin_call('IDWY_IsHookInstalled') == true
+    local raw = read_plugin_input()
+    local leader_peer = M.leader_peer
+    local leader_state_fresh = M.leader_control_at >= 0
+        and (M.elapsed - M.leader_control_at) <= 3.0
+    local leader_age = -1
+    if M.leader_control_at >= 0 then
+        leader_age = M.elapsed - M.leader_control_at
+    end
+
+    local leader_ref_match = false
+    if is_defined(vehicle) and leader_peer ~= nil then
+        local vehicle_id = entity_id_of(vehicle)
+        local leader_vehicle = entity_of_ref(partner_vehicle_ref(leader_peer))
+        leader_ref_match = vehicle_id ~= nil
+            and leader_vehicle ~= nil
+            and same_entity(leader_vehicle, vehicle_id)
+    end
+
+    local in_shared = at_wheel
+        and hook_ok
+        and leader_peer ~= nil
+        and leader_peer ~= M.local_peer
+        and leader_state_fresh
+        and M.leader_share_on
+        and M.registered
+        and M.session
+        and leader_ref_match
+
+    if at_wheel and M.elapsed >= M.next_follower_debug then
+        M.next_follower_debug = M.elapsed + 1.0
+        local input_age = tonumber(plugin_call('IDWY_GetInputAgeMs')) or -1
+        local hook_count = tonumber(plugin_call('IDWY_GetHookCount')) or -1
+        local apply_count = tonumber(plugin_call('IDWY_GetApplyCount')) or -1
+        log('follower gate: role=follower'
+            .. ' at_wheel=' .. tostring(at_wheel)
+            .. ' own=' .. tostring(M.local_ownership)
+            .. ' leader=' .. tostring(leader_peer)
+            .. ' owner=' .. tostring(M.priority_peer)
+            .. ' age=' .. string.format('%.2f', leader_age)
+            .. ' fresh=' .. tostring(leader_state_fresh)
+            .. ' share=' .. tostring(M.leader_share_on)
+            .. ' ref=' .. tostring(leader_ref_match)
+            .. ' reg=' .. tostring(M.registered)
+            .. ' sess=' .. tostring(M.session)
+            .. ' in_shared=' .. tostring(in_shared)
+            .. ' valid=' .. tostring(raw.valid)
+            .. ' input_age_ms=' .. tostring(input_age)
+            .. ' hook=' .. tostring(hook_count)
+            .. ' apply=' .. tostring(apply_count)
+            .. ' seat=' .. tostring(seat)
+            .. ' veh=0x' .. string.format('%08x', M.local_vehicle_hash))
+    end
+
+    if not in_shared then
+        if M.sharing then
+            send_leave()
+        end
+        plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+        return
+    end
+
+    if not M.sharing then
+        send_enter()
+    end
+
+    if M.elapsed < M.next_follower_send then
+        return
+    end
+
+    M.next_follower_send = M.elapsed + (1.0 / (C.values.send_hz or 30))
+
+    if not raw.valid then
+        return
+    end
+
+    M.follower_sequence = (M.follower_sequence + 1) % 256
+    local payload = P.encode_input(M.follower_sequence, raw.throttle, raw.brake, raw.steer)
+    local result = send(leader_peer, P.CH_INPUT, payload, false)
+    if result < 0 then
+        log_once('input-send-failed-' .. tostring(leader_peer), 'follower input send failed')
+    else
+        log_once('follower-input-sent', 'follower is sending shared driver input')
+    end
+end
+
+local function on_mount(puppet, event)
+    if not is_local_player(puppet) then
+        return
+    end
+
+    local request = event and event.request
+    local info = request and request.lowLevelMountingInfo
+    if info == nil then
+        return
+    end
+
+    local vehicle = Game.FindEntityByID(info.parentId)
+    local seat = cname_text(info.slotId and info.slotId.id or nil)
+    if is_defined(vehicle) then
+        if M.sharing then
+            send_leave()
+        end
+        reset_leader_control()
+        M.local_ownership = nil
+        M.local_is_authority = false
+        M.leader_peer = nil
+        M.priority_peer = nil
+        M.next_role = 0
+        M.order = { M.local_peer or 0 }
+        M.inputs = {}
+        M.last_input_sequence = {}
+        M.controller = nil
+        M.authority_vehicle_hash = 0
+        M.last_control = nil
+        M.follower_sequence = 0
+        M.next_follower_send = 0
+        M.last_hud_controller = nil
+        if M.is_host then
+            publish_share_state(false)
+        else
+            update_offer(false)
+        end
+
+        M.local_vehicle = vehicle
+        M.local_vehicle_hash = entity_hash(vehicle:GetEntityID())
+        M.local_seat = seat
+        local set_ok = plugin_call('IDWY_SetLocalVehicle', vehicle)
+        log('mount vehicle 0x' .. string.format('%08x', M.local_vehicle_hash)
+            .. ' seat=' .. tostring(seat)
+            .. ' plugin=' .. tostring(set_ok))
+    end
+
+    if seat == nil or string.find(seat, DRIVER_SEAT, 1, true) == nil then
+        if M.sharing then
+            send_leave()
+        end
+    end
+end
+
+local function on_unmount(puppet, event)
+    if not is_local_player(puppet) then
+        return
+    end
+
+    if M.sharing then
+        send_leave()
+    end
+    reset_leader_control()
+
+    M.local_vehicle = nil
+    M.local_vehicle_hash = 0
+    M.local_seat = nil
+    M.local_ownership = nil
+    M.local_is_authority = false
+    M.leader_peer = nil
+    M.priority_peer = nil
+    M.next_role = 0
+    M.order = { M.local_peer or 0 }
+    M.inputs = {}
+    M.last_input_sequence = {}
+    M.controller = nil
+    M.authority_vehicle_hash = 0
+    M.last_control = nil
+    M.last_hud_controller = nil
+    if M.is_host then
+        publish_share_state(false)
+    else
+        update_offer(false)
+    end
+    plugin_call('IDWY_ClearLocalVehicle')
+    plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+end
+
+registerForEvent('onInit', function()
+    if type(Observe) == 'function' then
+        Observe('PlayerPuppet', 'OnMountingEvent', function(self, event)
+            protect('mount event', function()
+                on_mount(self, event)
+            end)
+        end)
+        Observe('PlayerPuppet', 'OnUnmountingEvent', function(self, event)
+            protect('unmount event', function()
+                on_unmount(self, event)
+            end)
+        end)
+    else
+        log('CET Observe is unavailable; mount tracking falls back to onUpdate')
+    end
+
+    log('v' .. MOD_VERSION .. ' active; waiting for NightCoop SDK')
+end)
+
+registerForEvent('onUpdate', function(delta)
+    M.elapsed = math.max(
+        M.elapsed + math.max(0, tonumber(delta) or 0),
+        os.difftime(os.time(), M.wall_start)
+    )
+
+    if not ensure_registered() then
+        return
+    end
+
+    if not protect('session', update_session) or not M.session then
+        return
+    end
+
+    protect('local vehicle', refresh_local_vehicle)
+    protect('role', refresh_role)
+
+    if M.elapsed >= M.next_poll then
+        M.next_poll = M.elapsed + 0.02
+        protect('receive', receive)
+    end
+
+    if M.local_is_authority then
+        protect('authority tick', authority_tick)
+    else
+        protect('follower tick', follower_tick)
+    end
+
+    if M.elapsed >= M.next_hint then
+        M.next_hint = M.elapsed + 0.10
+        protect('share hint', refresh_share_hint)
+    end
+end)
+
+registerForEvent('onShutdown', function()
+    if M.sharing then
+        send_leave()
+    end
+
+    publish_share_state(false)
+    update_offer(false)
+    plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
+    plugin_call('IDWY_ClearLocalVehicle')
+
+    if M.registered and NightCoopSdk ~= nil then
+        call(NightCoopSdk.UnregisterMod, ID)
+    end
+
+    M.registered = false
+    M.session = false
+    M.sharing = false
+    M.offers = {}
+end)
+
+return M
