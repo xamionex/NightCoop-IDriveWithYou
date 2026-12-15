@@ -1,10 +1,18 @@
 # Validation plan
 
-Current status: **v0.3.5, compiled, statically checked and live tested.**
+Current status: **v0.4.3, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge is pending live testing.**
 
 0.3.4 fixed the 0.3.3 `EntityIsMine` argument (`EntityID`, not a vehicle object) and added the reverse direction. The car owner has priority: the host in the host's car, the guest in the guest's car. NightCoop's current vehicle leader is the simulation authority; the other player forwards input to it. Each client logs `authority gate:` or `follower gate:` once per second while mounted.
 
 0.3.5 makes the hint follow the actual CET bind through `GetBind`. Binding V shows “Press V”; rebinding updates the hint. The input label is “Share the driver seat” without a hardcoded F. CET has no default-binding API, so a new install still needs one bind in CET -> Bindings -> Inputs; F is recommended, and an unbound input shows a bind prompt. Live testing on 2026-12-14 confirmed the hint follows the bound key and the input fires.
+
+0.3.6 made the hint and the direct mount wait until the other player was the vehicle's priority owner and the active controller. The host on foot reads the offered guest authority's control state; the guest on foot already read the host's control state.
+
+0.4.0 changes priority to seat-entry order in the shared driver seat: the first entrant has top priority, then the other occupants by entry time. Vehicle ownership no longer forces priority. `ENTER` is protocol 4 `E2|<shared_ms>`; the authority sorts the order oldest first. The hint gate still waits for the other player to be the first entrant and the active controller.
+
+0.4.1 added in-game toggles for the active-driver lead test and the priority HUD and fixed seat entry while the partner is parked at the wheel. 0.4.1 was not live tested for the active-driver lead: the partner log kept `the wheel is not asked for ... (claim_wait_driver)` and the host remained the simulation authority.
+
+0.4.2 replaces the manual claim toggle with automatic active-driver lead. The non-owner follower clears NightCoop's `claim_wait_driver` flag after being the selected controller for `lead_delay` seconds, and restores it when control moves to another player, the local player stops driving or the shared seat ends. If NightCoop grants the wheel, `EntityLeader` flips, the active driver simulates the car locally (steering, collision and audio) and the other client follows a mirror. Gate logs now include raw throttle/brake/steer values and claim state. Config: `active_driver_lead = true`, `lead_delay = 0.20`; `claim_wait` and the `idwy_claim_wait_toggle` input are removed.
 
 ## Completed checks
 
@@ -12,12 +20,14 @@ Current status: **v0.3.5, compiled, statically checked and live tested.**
 | --- | --- |
 | CMake configure against the pinned RED4ext.SDK commit | passed |
 | Plugin DLL build with MinGW-w64 GCC 16.2.0, C++23 | passed |
-| Plugin exports `Main`, `Query` and `Supports` | passed (0.3.5) |
+| Plugin exports `Main`, `Query` and `Supports` | passed (0.4.3) |
 | Plugin has no MinGW runtime DLL dependency | passed |
 | CET Lua syntax check under Lua 5.1 and Lua 5.4 | passed |
 | `tests/test_protocol.lua` under Lua 5.4 and LuaJIT | passed |
 | `tests/test_priority.lua` under Lua 5.4 and LuaJIT | passed |
-| Mocked CET role/priority smoke tests (7 scenarios) under Lua 5.1, Lua 5.4, Lua 5.5 and LuaJIT | passed |
+| Mocked CET role/priority smoke tests (13 scenarios, including active-driver target publication, automatic claim and shutdown restore) under Lua 5.1, Lua 5.4, Lua 5.5 and LuaJIT | passed |
+| Handover hook byte validation against NightCoop 0.2.2-beta (RVAs `0x5ea608`, `0x5b7930`) | passed (static) |
+| Plugin registers `IDWY_SetClaimWait`/`IDWY_GetClaimWait`; CET registers the priority-notification and seat-share inputs | passed (static) |
 | Redscript compile with the game's `engine/tools/scc.exe` against `final.redscripts` and the NightCoop SDK declarations | passed |
 | Runtime package build and manifest hash verification | passed |
 | Source bundle build and content verification | passed |
@@ -26,22 +36,23 @@ Current status: **v0.3.5, compiled, statically checked and live tested.**
 Build artifacts:
 
 - Plugin: `build-mingw/bin/NightCoopIDriveWithYou.dll`
-- SHA256: `5D98C26D77E387D3BA5E0329CE74C2D293E778C5670F6BAB3C2DAD2E43BDEA55`
-- Runtime package: `dist/NightCoop-IDriveWithYou-v0.3.5.zip`
-- Source bundle: `NightCoop-IDriveWithYou-Source-v0.3.5.zip`
+- SHA256: `3140B21DA4944BC7EAAA9E5608A072A763063341D713F7C9CD3BA5FCED863B5B`
+- Runtime package: `dist/NightCoop-IDriveWithYou-v0.4.3.zip`
+- Source bundle: `NightCoop-IDriveWithYou-Source-v0.4.3.zip`
 - The build scripts print the final package and source bundle SHA256 values; the release hashes are also recorded outside the package.
 
 ## Static checks still dependent on the game
 
 1. Plugin load resolves `vehicle::BaseObject::UpdateVehicleCameraInput` hash `501486464`.
-2. CET resolves the plugin natives through `Game[name]` and logs `plugin native ready: 0.3.5`.
+2. CET resolves the plugin natives through `Game[name]` and logs `plugin native ready: 0.4.3`.
 3. `IDWY_SetLocalVehicle` accepts the CET weak reference and logs `plugin=true` on mount. The 0.2.0 `handle:` parameter returned nil.
 4. The redscript file loads in-game with `IDWY_ForceDriverMountPeer(peer)` and the `IDWY_ForceDriverMount()` wrapper; there is no interaction wrapper and no off-thread NightCoop SDK call.
-5. CET registers the root-level `idwy_share_driver_seat` input; it appears under Bindings -> Inputs as “Share the driver seat”, and the “Press <key>: shared driver seat” hint shows near a partner car with the currently bound key.
-6. NightCoop accepts the registration with `UsesSharedState`, protocol 3. The host publishes `share_driver_seat` for the guest's direct mount; a guest sends `O1` offers for the host's direct mount.
-7. The role refresh reads `EntityIsMine(EntityID)` and `EntityLeader(EntityID)` without an SDK error, and the role lines show `own`, `leader` and `owner`.
-8. Plugin transition from load to unload detaches the hook and clears the local vehicle.
-9. No RED4ext or NightCoop load-time error.
+5. CET registers the root-level `idwy_share_driver_seat` and `idwy_priority_notice_toggle` inputs; they appear under Bindings -> Inputs, and the “Press <key>: shared driver seat” hint shows near a partner car with the currently bound key. The old `idwy_claim_wait_toggle` is gone.
+6. The plugin logs `NightCoop handover bridge installed` and `shared driver local=... driver=... accept_peer=... block_retake=...`. CET logs `handover target: local=... driver=...`.
+7. NightCoop accepts the registration with `UsesSharedState`, protocol 4. The host publishes `share_driver_seat` for the guest's direct mount; a guest sends `O1` offers for the host's direct mount.
+8. The role refresh reads `EntityIsMine(EntityID)` and `EntityLeader(EntityID)` without an SDK error, and the role lines show `own`, `leader` and `owner`.
+9. Plugin transition from load to unload detaches the hook and clears the local vehicle.
+10. No RED4ext or NightCoop load-time error.
 
 ## Live run findings so far
 
@@ -122,6 +133,64 @@ Live co-op on 2026-12-14 passed in both directions:
 
 The detailed checklist below is kept for the next regression run.
 
+## 0.4.0 first-in priority test
+
+1. Both players sit in the shared driver seat. The player who entered the seat first must have priority, even if the other player is the vehicle owner.
+2. The second entrant drives when the first entrant is idle; the first entrant's next input preempts immediately.
+3. The first entrant leaves the seat. The next entrant by seat-entry time becomes first.
+4. Repeat in both directions: guest entering the host's car, and host entering the guest's car.
+5. CET logs must show `E2|<ms>` entry traffic, `first=` in the authority/follower gates, and the sorted `order=`.
+6. `perf_log` prints a `perf:` line once per second. `proximity_checks = false` disables the hint and direct-mount target while the mod stays registered.
+7. The hint must show only while the first entrant is the active controller, not for a second entrant who is driving.
+8. The 0.4.0 manual claim test was replaced by the automatic active-driver lead in 0.4.2 and the handover bridge in 0.4.3; see the 0.4.3 section above.
+9. (The manual claim toggle was removed in 0.4.2.)
+10. Bind “Toggle priority notifications (diagnostic)”, press it, and confirm the next “You have driving priority” message is suppressed. Press again to restore.
+
+## 0.4.3 handover bridge, active-driver lead and parked-entry test
+
+1. Install the 0.4.3 ZIP on both players. Bind “Share the driver seat” and, if wanted, “Toggle priority notifications (diagnostic)” in CET -> Bindings -> Inputs. There is no claim toggle.
+2. Check the plugin log after launch: `NightCoop handover bridge installed` and `ready: hook=installed handover=installed`. If NightCoop bytes do not match, the log says the bridge is disabled and the old remote-input path stays active.
+3. Parked entry, both directions: the partner sits at the wheel of its own car without touching throttle, brake or steering. Stand at the driver's side. No hint must appear. Press the bound share key anyway; the direct mount must succeed and put you in the shared driver seat.
+4. Driving hint: while the partner is the first entrant and actively driving, the hint must appear with the bound key. Pressing the key must still mount.
+5. Priority notifications: press the priority toggle. The CET message must show “Priority notifications: OFF” and a controller change must not show “has driving priority” or “You have driving priority”. Press it again; the message must show ON and the next controller change must announce the current controller.
+6. Active-driver handover: partner enters the host car and drives while the host gives no input. Expect on the partner:
+   - CET: `active-driver lead: NightCoop wheel claim armed (controller active)`, `handover target: local=1 driver=1`, then `authority gate ... claim=true ... remote=false`.
+   - Plugin log: `[idwy:nc] claim_wait_driver off`, `[idwy:hook] shared driver local=1 driver=1 accept_peer=-1 block_retake=0`.
+   - NightCoop log: `we drive it now ... our player took the wheel` / `we took the wheel from peer 0` and it must stay; no `peer 0 drives it now, ours is a mirror` revert.
+   Expect on the host:
+   - Plugin log: `shared driver local=0 driver=1 accept_peer=1 block_retake=1`, then `NightCoop handover bridge installed` was already present.
+   - NightCoop log: `peer took the wheel` / `peer 1 drives it now, ours is a mirror` instead of `refused`.
+   - CET: `follower gate`, plugin `apply=` flat.
+   Driver-side rubber banding, wonky steering, bulldozer collision/clipping and constant braking audio should stop because the partner is now the local simulation leader.
+7. Host takeover: while the partner drives, the host gives throttle or steering. Expect the guest CET to publish `handover target: local=1 driver=0`, the host plugin `shared driver local=0 driver=0 accept_peer=-1 block_retake=0`, the host NightCoop to reclaim the wheel, the guest to accept the handover, and host to become the local authority. Repeat in the other direction.
+8. Hint gate: the hint must stay hidden for a partner who is not the first entrant, even when that partner is the active controller. The direct mount must still work when the partner is at the wheel.
+9. Capture both CET logs, both NightCoop logs and both plugin logs if the handover bridge does not appear, the `refused` line remains, or the old owner retakes immediately.
+
+## 2026-12-15 04:22-04:30 local 0.4.2 result
+
+Two local instances were tested with 0.4.2. The automatic claim armed and NightCoop took the wheel on the partner, but the host refused:
+
+- Partner NightCoop: `we drive it now (was peer 0, home peer 0): our player took the wheel` and `we took the wheel from peer 0`.
+- Host NightCoop: `peer 1 took the wheel of the mirror, but our player drives — refused`.
+- Partner NightCoop immediately after: `peer 0 drives it now, ours is a mirror: the owner's player drives it`.
+- Plugin log: `claim_wait_driver off/on` repeated every ~1.5 s because of the refusal/revert cycle.
+
+0.4.3 adds the runtime handover bridge in the plugin to accept the partner's handover on the host and to block the old owner's automatic mirror retake while the partner is the active controller.
+
+## 0.4.0 first-in live result
+
+The 0.4.0 live log showed the partner first in the seat (`first=1`, `order=1,0`) and as the controller, while the host remained authority and applied the remote input (`controller=1 remote=true`). The first-in order works. The active-driver lead was not enabled, so the partner’s input still took the follower round trip.
+
+## 0.3.6 driving gate test
+
+1. The first entrant sits in the driver seat and does not touch the controls. Stand at the driver's side. No hint must appear.
+2. Press the bound key anyway. In 0.4.1 the mount must work even though the hint is hidden; the 0.3.6/0.4.0 build blocked the mount here.
+3. The first entrant starts driving with throttle or steering. The hint must appear while that player is the first entrant and the active controller.
+4. Press the bound key. The mount must still work.
+5. The partner stops driving. The hint must not reappear; a new approach must stay silent until the partner drives again.
+6. Repeat in both directions: guest entering the host's car, and host entering the guest's car.
+7. The hint message may stay on screen for up to its 2 s lifetime after the partner stops; it must not be re-shown.
+
 ## 0.3.5 bind hint test
 
 Live result on 2026-12-14: passed. The hint followed the bound key and the input fired.
@@ -166,7 +235,7 @@ CET does not provide a default-binding API, so this one-time bind remains even t
 
 ## Readiness gates
 
-0.3.4 passed live on 2026-12-14. 0.3.5 changes only the hint and keeps the same control path. The list below is the regression target:
+0.3.4 passed live on 2026-12-14. 0.3.5 passed the bind hint live. 0.4.0 added the first-in priority and diagnostics. 0.4.1 added the priority toggle and parked-entry fix. 0.4.2 added automatic claim and raw input diagnostics; local testing showed the host refusal. 0.4.3 adds the handover bridge and mirror retake guard; the list below is the regression target:
 
 - The guest enters the host's car, sends input, and the host car moves.
 - The host enters the guest's car, sends input, and the guest car moves.

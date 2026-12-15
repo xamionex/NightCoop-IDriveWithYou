@@ -8,9 +8,9 @@ namespace idwy
     inline constexpr const wchar_t* kPluginName = L"NightCoopIDriveWithYou";
     inline constexpr const wchar_t* kPluginAuthor = L"EulaliaWorks";
     inline constexpr int kVersionMajor = 0;
-    inline constexpr int kVersionMinor = 3;
-    inline constexpr int kVersionPatch = 5;
-    inline constexpr const char* kVersionString = "0.3.5";
+    inline constexpr int kVersionMinor = 4;
+    inline constexpr int kVersionPatch = 3;
+    inline constexpr const char* kVersionString = "0.4.3";
 
     struct Context
     {

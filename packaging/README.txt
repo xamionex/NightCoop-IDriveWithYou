@@ -1,13 +1,18 @@
 EulaliaWorks NightCoop-IDriveWithYou {version}
 
-0.3.4 lets a NightCoop player share a partner's occupied driver seat in either
+0.4.3 lets a NightCoop player share a partner's occupied driver seat in either
 direction: a guest can enter the host's car, and the host can enter a guest's
-car. The car owner keeps driving priority; the other player drives when the
-owner is idle. Bind "Share the driver seat" to a key (F recommended) in CET ->
-Bindings -> Inputs once. The hint follows the bound key; CET has no default binding. See VALIDATION.md for the test steps.
+car. The first player to enter the shared driver seat has priority; the next
+entrant drives when the first is idle. Vehicle ownership does not add priority.
+Bind "Share the driver seat" to a key (F recommended) in CET ->
+Bindings -> Inputs once. The hint follows the bound key; CET has no default binding. The hint appears only while the partner is the first entrant and is driving; the key still enters the seat while the partner is parked at the wheel. See VALIDATION.md for the test steps.
 
-0.3.4 fixes the 0.3.3 EntityIsMine call and adds authority/follower control with
-owner-first priority. Protocol 3 requires the same build on every player.
+0.4.0 added seat-entry priority with shared-time stamps and protocol 4. 0.4.1
+added the priority-notification toggle and fixed parked seat entry. 0.4.2 made
+the active driver request the wheel automatically. 0.4.3 adds a validated
+runtime handover bridge so the active driver owns local simulation and the old
+owner does not retake the wheel. Every player needs the same build. The package
+also adds diagnostic `perf_log` timings and a `proximity_checks` switch.
 
 Lets NightCoop players share an occupied driver seat while a partner is in it.
 

@@ -1,5 +1,6 @@
 #include "PreInclude.h"
 
+#include "HandoverHook.h"
 #include "InputHook.h"
 #include "Log.h"
 #include "Natives.h"
@@ -27,8 +28,11 @@ namespace idwy
 
         natives::Register();
         input_hook::Attach(handle, sdk);
+        handover::Attach();
 
-        log::InfoF("[idwy] ready: hook=%s", input_hook::IsAttached() ? "installed" : "not-installed");
+        log::InfoF("[idwy] ready: hook=%s handover=%s",
+                   input_hook::IsAttached() ? "installed" : "not-installed",
+                   handover::IsAttached() ? "installed" : "not-installed");
     }
 
     void OnUnload()
@@ -36,6 +40,7 @@ namespace idwy
         log::Info("[idwy] unloading");
 
         auto& context = Ctx();
+        handover::Detach();
         input_hook::Detach(context.handle, context.sdk);
         state::SetRemoteInput(state::Input{}, false);
         state::SetLocalVehicle(nullptr);

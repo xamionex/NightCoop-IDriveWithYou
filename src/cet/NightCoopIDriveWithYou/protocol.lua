@@ -1,11 +1,11 @@
 local P = {}
 
-P.PROTOCOL = 3
+P.PROTOCOL = 4
 P.CH_INPUT = 1
 P.CH_CONTROL = 2
 P.CH_SHARE = 3
 
-P.ENTER = 'E1'
+P.ENTER_PREFIX = 'E2|'
 P.LEAVE = 'L1'
 P.OFFER_ON = 'O1'
 P.OFFER_OFF = 'O0'
@@ -142,8 +142,23 @@ function P.decode_control(data)
     }
 end
 
-function P.encode_enter()
-    return P.ENTER
+function P.encode_enter(entry_ms)
+    return string.format('%s%d', P.ENTER_PREFIX, math.floor(tonumber(entry_ms) or 0))
+end
+
+function P.decode_enter(data)
+    if type(data) ~= 'string' or #data < 4 or #data > 32 then
+        return nil
+    end
+    local value = string.match(data, '^E2|(%d+)$')
+    if not value then
+        return nil
+    end
+    local entry_ms = tonumber(value)
+    if not entry_ms or entry_ms < 0 then
+        return nil
+    end
+    return entry_ms
 end
 
 function P.encode_leave()

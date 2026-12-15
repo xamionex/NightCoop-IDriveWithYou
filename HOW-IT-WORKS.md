@@ -3,7 +3,7 @@
 Sharing an occupied driver seat has two parts:
 
 1. Mounting a second player into a seat that a partner already occupies.
-2. Getting that player's driving input into the vehicle simulation, with an owner-first priority order.
+2. Getting that player's driving input into the vehicle simulation, with a seat-entry priority order.
 
 0.3.4 keeps those separate. Seat entry uses a CET input that calls a game-thread direct mount. The control path uses a RED4ext native plugin plus NightCoop SDK messages.
 
@@ -40,6 +40,11 @@ while the partner's mirror body occupies it.
   vehicle, within 3.5 m. Bikes skip the side check.
 - The partner must be in our world, have this mod, and be at the wheel of a
   supported, non-automated vehicle.
+- The hint waits until that partner is also the first entrant in the shared
+  driver seat and the active controller. A partner who is sitting still does
+  not show the hint. The direct mount itself stays armed while the partner is
+  at the wheel and sharing or offering the seat, so the player on foot can
+  still press the bound key and enter while the partner is parked.
 - Guest entering the host's car: the host publishes `share_driver_seat` in
   NightCoop shared state while it owns and drives its own car. The guest's
   target is peer 0.
@@ -101,37 +106,35 @@ revision.
 
 ## Priority
 
-The vehicle's owner is first, not always the host:
+Seat-entry order in the shared driver seat decides priority, not vehicle
+ownership:
 
-- Host's car: the host is the owner and has priority.
-- Guest's car: the guest is the owner and has priority.
+- The first player to enter the shared driver seat is first.
+- The next entrant is next, then the following entrants.
+- Vehicle ownership does not add priority.
 
 The authority maintains:
 
-- `order`: `{ owner, authority, follower, ... }`, where the owner is first and
-  the rest are appended when they enter the shared seat.
+- `entry_ms[peer]`: the shared-time seat entry stamp for each occupant.
+- `order`: `{ first, second, ... }`, sorted oldest entry first.
 - `inputs[peer]`: the latest input packet from each remote player.
-- `controller`: the owner, the authority, another occupant, or none.
+- `controller`: the first entrant, the authority, another occupant, or none.
 
 Selection rules:
 
-1. Owner input above `input_deadzone` sets the controller to the owner for at
-   least `owner_idle_grace` seconds after the last owner input.
-2. When the owner is idle, the authority's local input is next, then the other
-   occupants by seat-entry order, each with a fresh packet and input above the
-   deadzone.
+1. First-entrant input above `input_deadzone` sets the controller to the first
+   entrant for at least `first_idle_grace` seconds after the last input.
+2. When the first entrant is idle, the authority's local input is next, then
+   the other occupants by seat-entry order, each with a fresh packet and input
+   above the deadzone.
 3. If an active player stops giving input, the next active player in order can
    drive.
 4. No active input means no remote input is applied.
 
 The authority's own input is inserted into the same `inputs` map as the remote
-packets. This keeps owner-first correct even when NightCoop hands leadership to
-the other machine: if the owner is remote, its packets get priority and the
-authority's local input comes after.
-
-This is intentionally not a lock held by the first player. It matches the rule
-that the owner wins while driving, and the next active occupant wins when the
-owner is idle.
+packets. If the first entrant is remote, its packets get priority and the
+authority's local input comes after. The order is carried in the control state,
+so a lead change does not lose it.
 
 ## Networking
 
@@ -139,7 +142,7 @@ The addon registers with NightCoop as:
 
 - id: `eulaliaworks.idrivewithyou`
 - flags: `NeededByAll | UsesChannels | UsesSharedState`
-- protocol: `3`
+- protocol: `4`
 
 Shared state:
 
@@ -172,8 +175,9 @@ C1|revision|share_on|controller|peer,peer,...
 ```
 
 The authority sends on change and at `control_hz`. Followers accept only a
-newer revision. The order starts with the vehicle owner. Entry notices are `E1`
-and `L1`. The authority validates the sender's current vehicle through
+newer revision. The order starts with the first entrant. Entry notices are
+`E2|<shared_ms>` and `L1`; the shared-time stamp orders the seat entry. The
+authority validates the sender's current vehicle through
 `PartnerVehicle(peer)` before adding or removing it from the order. Input
 packets also validate the sender's vehicle, so a lost entry notice does not
 silently grant control.
@@ -189,8 +193,9 @@ Every 100 ms the addon refreshes:
 
 - `local_ownership` from `EntityIsMine(vehicle:GetEntityID())`.
 - `leader_peer` from `EntityLeader(vehicle:GetEntityID())`.
-- `priority_peer`: the local player when it owns the vehicle, otherwise the
-  partner seen in the same vehicle.
+- `seat_entered_at`: the shared-time stamp when the local player entered the
+  shared driver seat.
+- `entry_ms`: the shared-time stamp for each local/follower seat entry.
 - `local_is_authority`: whether the local peer is NightCoop's leader.
 
 On session end, vehicle change, unmount or a role change, the addon releases
@@ -206,14 +211,43 @@ car the guest leads while the guest drives. If NightCoop hands the lead to the
 other machine (a claim when the owner gets up), the addon follows the new
 leader.
 
-Ownership is separate from leadership. `EntityIsMine` decides who is the
-vehicle's home player and therefore who has priority. This is what keeps the
-host first in the host's car and the guest first in the guest's car, even if
-NightCoop's leader changes.
+Ownership is separate from leadership and priority. `EntityIsMine` decides
+the vehicle's home player; it no longer decides who drives first. Seat entry
+does. The host is first in the host's car only if the host entered the shared
+driver seat first; the guest is first in the guest's car only if the guest
+entered first.
 
 The cost is latency. A follower's input takes one network hop before it reaches
 the leader's simulation, and the result takes another hop back through
 NightCoop's vehicle stream.
+
+0.4.2 makes the active driver the simulation leader automatically. When the
+local follower is the selected shared-seat controller, the addon clears
+NightCoop's `claim_wait_driver` data flag at RVA `0x188ef99` in the installed
+0.2.2 EEX-patched DLL. When NightCoop accepts the claim, `EntityLeader` flips,
+the existing authority/follower ticks follow, and the active driver's game
+simulates the car locally: steering, collision and vehicle audio are local, and
+the other client follows a mirror.
+
+Local 0.4.2 testing showed the guest taking the wheel but the host refusing it:
+`peer 1 took the wheel of the mirror, but our player drives — refused`. 0.4.3
+adds a runtime handover bridge in the RED4ext plugin. CET publishes the active
+shared driver through `IDWY_SetSharedDriver(local, driver)`. The plugin validates
+the NightCoop 0.2.2 instruction bytes, then hooks two paths:
+
+- `0x5ea608` (the handover refusal branch) routes a matching partner handover
+  to NightCoop's normal allow path at `0x5ea647` (`0x1805ab500`), so the host
+  accepts the partner as the local driver.
+- `0x5b7930` (the mirror take-wheel entry) returns early while the local player
+  is not the active shared driver, preventing the old owner from retaking the
+  wheel after NightCoop's handover pause.
+
+The target is symmetric: when the host gives input, the guest publishes the
+host as the active driver, the host mirror retake is released, the guest hook
+accepts the host handover, and the host becomes the local authority again. The
+hooks are only active for our shared driver seat; a NightCoop build whose bytes
+do not match disables the bridge and logs it once, keeping the old remote-input
+path. No NightCoop DLL file is replaced.
 
 ## Equipment-EX bridge compatibility
 

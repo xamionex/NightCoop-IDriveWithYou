@@ -33,7 +33,11 @@ local S = {
     in_world = true,
     has_mod = true,
     host_state = '1',
+    shared_ms = 1000,
     bind_key = nil,
+    claim_wait = true,
+    shared_local = nil,
+    shared_driver = nil,
     input_valid = true,
     throttle = 0,
     brake = 0,
@@ -90,6 +94,10 @@ GetBind = function(id)
     return S.bind_key or 'Unbound'
 end
 
+SharedTimeMs = function()
+    return S.shared_ms or 1000
+end
+
 NightCoopSdk = {
     Version = function() return 1 end,
     RegisterMod = function() return true end,
@@ -128,6 +136,7 @@ NightCoopSdk = {
         return 0
     end,
     GetState = function(id, key) return S.host_state end,
+    SharedTimeMs = function() return S.shared_ms or 1000 end,
     ShowMessage = function(id, text)
         MESSAGES[#MESSAGES + 1] = text
         return true
@@ -157,8 +166,18 @@ IDWY_GetInputValid = function() return S.input_valid end
 IDWY_GetInputAgeMs = function() return 10 end
 IDWY_GetHookCount = function() return 100 end
 IDWY_GetApplyCount = function() return 10 end
+IDWY_SetClaimWait = function(enabled)
+    S.claim_wait = enabled == true
+    return true
+end
+IDWY_GetClaimWait = function() return S.claim_wait end
+IDWY_SetSharedDriver = function(local_peer, driver_peer)
+    S.shared_local = local_peer
+    S.shared_driver = driver_peer
+    return true
+end
 IDWY_IsHookInstalled = function() return true end
-IDWY_GetVersion = function() return '0.3.4' end
+IDWY_GetVersion = function() return '0.4.3' end
 
 registerForEvent = function(name, fn)
     EVENTS[name] = fn
@@ -233,6 +252,34 @@ local function setup(scenario)
             a = 3,
             data = 'O1',
         }
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 1,
+            a = 2,
+            data = 'C1|1|1|1|1,0',
+        }
+    elseif scenario == 'host_target_guest_idle' then
+        S.local_peer = 0
+        S.is_host = true
+        S.peers = { 1 }
+        S.ownership = nil
+        S.leader = nil
+        S.vehicle = make_vehicle(0x222)
+        S.mounted_vehicle = nil
+        S.partner_refs = { [1] = 0x222 }
+        S.bind_key = 'V'
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 1,
+            a = 3,
+            data = 'O1',
+        }
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 1,
+            a = 2,
+            data = 'C1|1|1|-1|1,0',
+        }
     elseif scenario == 'guest_target_host' then
         S.local_peer = 1
         S.is_host = false
@@ -248,6 +295,21 @@ local function setup(scenario)
             a = 2,
             data = 'C1|1|1|0|0,1',
         }
+    elseif scenario == 'guest_target_host_idle' then
+        S.local_peer = 1
+        S.is_host = false
+        S.peers = { 0 }
+        S.ownership = nil
+        S.leader = nil
+        S.vehicle = make_vehicle(0x111)
+        S.mounted_vehicle = nil
+        S.partner_refs = { [0] = 0x111 }
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 0,
+            a = 2,
+            data = 'C1|1|1|-1|0,1',
+        }
     elseif scenario == 'host_authority_guestcar' then
         S.local_peer = 0
         S.is_host = true
@@ -257,6 +319,62 @@ local function setup(scenario)
         S.vehicle = make_vehicle(0x222)
         S.mounted_vehicle = S.vehicle
         S.partner_refs = { [1] = 0x222 }
+    elseif scenario == 'guest_target_host_not_first' then
+        S.local_peer = 1
+        S.is_host = false
+        S.peers = { 0 }
+        S.ownership = nil
+        S.leader = nil
+        S.vehicle = make_vehicle(0x111)
+        S.mounted_vehicle = nil
+        S.partner_refs = { [0] = 0x111 }
+        S.bind_key = 'V'
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 0,
+            a = 2,
+            data = 'C1|1|1|0|1,0',
+        }
+    elseif scenario == 'priority_toggle' then
+        S.local_peer = 0
+        S.is_host = true
+        S.peers = { 1 }
+        S.ownership = 1
+        S.leader = 0
+        S.vehicle = make_vehicle(0x111)
+        S.mounted_vehicle = S.vehicle
+        S.partner_refs = { [1] = 0x111 }
+        S.bind_key = 'F'
+    elseif scenario == 'guest_active_driver_claim' then
+        S.local_peer = 1
+        S.is_host = false
+        S.peers = { 0 }
+        S.ownership = 0
+        S.leader = 0
+        S.vehicle = make_vehicle(0x111)
+        S.mounted_vehicle = S.vehicle
+        S.partner_refs = { [0] = 0x111 }
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 0,
+            a = 2,
+            data = 'C1|1|1|1|0,1',
+        }
+    elseif scenario == 'claim_shutdown_restore' then
+        S.local_peer = 1
+        S.is_host = false
+        S.peers = { 0 }
+        S.ownership = 0
+        S.leader = 0
+        S.vehicle = make_vehicle(0x111)
+        S.mounted_vehicle = S.vehicle
+        S.partner_refs = { [0] = 0x111 }
+        QUEUE[#QUEUE + 1] = {
+            kind = 2,
+            peer = 0,
+            a = 2,
+            data = 'C1|1|1|1|0,1',
+        }
     else
         error('unknown scenario: ' .. tostring(scenario))
     end
@@ -274,7 +392,7 @@ EVENTS.onUpdate(0.016)
 
 if SCENARIO == 'host_authority' then
     assert(M.local_is_authority == true, 'host owns its car and must be the authority')
-    assert(M.priority_peer == 0, 'host is the priority owner')
+    assert(M.first_peer == 0, 'host is the first entrant')
     assert(M.leader_peer == 0, 'host leads its car')
     assert(M.order[1] == 0, 'host order starts at 0')
 
@@ -300,7 +418,7 @@ if SCENARIO == 'host_authority' then
 elseif SCENARIO == 'guest_follower_hostcar' then
     assert(M.local_is_authority == false, 'guest is a follower in the host car')
     assert(M.leader_peer == 0, 'host leads the host car')
-    assert(M.priority_peer == 0, 'host is the priority owner')
+    assert(M.first_peer == 0, 'host is the first entrant')
     assert(M.leader_share_on == true, 'host control state must open the gate')
     assert(M.sharing == true, 'follower must report entry')
     local found = false
@@ -310,10 +428,14 @@ elseif SCENARIO == 'guest_follower_hostcar' then
         end
     end
     assert(found, 'guest must send input to the host')
+    assert(M.lead_armed == false, 'a follower that is not the controller must not claim the wheel')
+    assert(S.claim_wait == true, 'claim_wait_driver must stay default while the host drives')
+    assert(S.shared_local == 1 and S.shared_driver == 0,
+        'the guest must report the host as the active shared driver')
 
 elseif SCENARIO == 'guest_authority_owncar' then
     assert(M.local_is_authority == true, 'guest owns its car and leads it')
-    assert(M.priority_peer == 1, 'guest is the priority owner in its own car')
+    assert(M.first_peer == 1, 'guest is the first entrant in its own car')
     local offer = false
     for _, message in ipairs(SENT) do
         if message.to == 0 and message.channel == 3 and message.data == 'O1' then
@@ -343,7 +465,7 @@ elseif SCENARIO == 'guest_authority_owncar' then
 elseif SCENARIO == 'host_follower_guestcar' then
     assert(M.local_is_authority == false, 'host is a follower in the guest car')
     assert(M.leader_peer == 1, 'guest leads its own car')
-    assert(M.priority_peer == 1, 'guest is the priority owner in its own car')
+    assert(M.first_peer == 1, 'guest is the first entrant in its own car')
     assert(M.leader_share_on == true, 'guest control state must open the gate')
     assert(M.sharing == true, 'host follower must report entry')
     local found = false
@@ -365,6 +487,21 @@ elseif SCENARIO == 'host_target_guest_offer' then
     assert(#MOUNTS == 1, 'share input must call the direct mount')
     assert(MOUNTS[1].peer == 1, 'host must target the offering guest')
 
+elseif SCENARIO == 'host_target_guest_idle' then
+    assert(M.offers[1] ~= nil, 'host must store the guest offer')
+    assert(M.offer_control[1] ~= nil, 'host must read the guest control state')
+    assert(M.offer_control[1].controller == -1, 'the guest is idle')
+    assert(M.hint_bind == nil, 'an idle partner must not show the hint')
+    for _, text in ipairs(MESSAGES) do
+        assert(text:find('Press', 1, true) == nil and text:find('Bind', 1, true) == nil,
+            'an idle partner must not show the seat hint')
+    end
+    local callback = INPUTS['idwy_share_driver_seat']
+    assert(type(callback) == 'function', 'share input must be registered')
+    callback(true)
+    assert(#MOUNTS == 1, 'the direct mount must still work while the partner is parked')
+    assert(MOUNTS[1].peer == 1, 'host must target the parked guest')
+
 elseif SCENARIO == 'guest_target_host' then
     assert(M.leader_share_on == true, 'guest must accept the host control state on foot')
     assert(M.hint_bind == 'unbound', 'an unbound input must show the bind prompt')
@@ -375,11 +512,46 @@ elseif SCENARIO == 'guest_target_host' then
     assert(#MOUNTS == 1, 'share input must call the direct mount')
     assert(MOUNTS[1].peer == 0, 'guest must target the host')
 
-elseif SCENARIO == 'host_authority_guestcar' then
-    assert(M.local_is_authority == true, 'host leads the guest car in this case')
-    assert(M.priority_peer == 1, 'guest is the owner in its own car')
-    assert(M.order[1] == 1, 'guest owner must be first in the order')
-    assert(M.order[2] == 0, 'host authority must be second')
+elseif SCENARIO == 'guest_target_host_idle' then
+    assert(M.leader_share_on == true, 'guest must accept the host control state')
+    assert(M.leader_controller == -1, 'the host is idle')
+    assert(M.hint_bind == nil, 'an idle partner must not show the hint')
+    for _, text in ipairs(MESSAGES) do
+        assert(text:find('Press', 1, true) == nil and text:find('Bind', 1, true) == nil,
+            'an idle partner must not show the seat hint')
+    end
+    local callback = INPUTS['idwy_share_driver_seat']
+    assert(type(callback) == 'function', 'share input must be registered')
+    callback(true)
+    assert(#MOUNTS == 1, 'the direct mount must still work while the host is parked')
+    assert(MOUNTS[1].peer == 0, 'guest must target the parked host')
+
+elseif SCENARIO == 'guest_target_host_not_first' then
+    assert(M.leader_share_on == true, 'guest must accept the host control state')
+    assert(M.leader_controller == 0, 'the host is the active controller')
+    assert(M.leader_order[1] == 1, 'the guest is first in the order')
+    assert(M.hint_bind == nil, 'a partner who is not first must not show the hint')
+    for _, text in ipairs(MESSAGES) do
+        assert(text:find('Press', 1, true) == nil and text:find('Bind', 1, true) == nil,
+            'a partner who is not first must not show the seat hint')
+    end
+    local callback = INPUTS['idwy_share_driver_seat']
+    assert(type(callback) == 'function', 'share input must be registered')
+    callback(true)
+    assert(#MOUNTS == 1, 'the direct mount must not depend on the hint gate')
+    assert(MOUNTS[1].peer == 0, 'guest must still target the host')
+
+elseif SCENARIO == 'priority_toggle' then
+    local priority_callback = INPUTS['idwy_priority_notice_toggle']
+    assert(type(priority_callback) == 'function', 'priority toggle must be registered')
+    assert(INPUTS['idwy_claim_wait_toggle'] == nil, 'the old manual claim toggle must be gone')
+    assert(M.priority_notifications_enabled == true, 'priority notifications start on')
+    assert(S.claim_wait == true, 'claim_wait starts on')
+
+    priority_callback(true)
+    assert(M.priority_notifications_enabled == false, 'priority toggle must turn notifications off')
+    assert(MESSAGES[#MESSAGES] == 'Priority notifications: OFF', 'toggle must show OFF')
+    local before = #MESSAGES
 
     QUEUE[#QUEUE + 1] = {
         kind = 2,
@@ -388,6 +560,87 @@ elseif SCENARIO == 'host_authority_guestcar' then
         data = 'I1|1|200|0|0',
     }
     EVENTS.onUpdate(0.016)
+    assert(M.controller == 1, 'guest input must still select the controller')
+    assert(#MESSAGES == before, 'priority messages must be suppressed while off')
+
+    priority_callback(true)
+    assert(M.priority_notifications_enabled == true, 'priority toggle must turn notifications on')
+    assert(MESSAGES[#MESSAGES] == 'Priority notifications: ON', 'toggle must show ON')
+    assert(M.last_hud_controller == nil, 're-enabling must force a fresh announcement')
+    EVENTS.onUpdate(0.016)
+    assert(MESSAGES[#MESSAGES] == 'Peer1 has driving priority',
+        're-enabling must announce the current controller')
+
+elseif SCENARIO == 'guest_active_driver_claim' then
+    for _ = 1, 12 do
+        EVENTS.onUpdate(0.05)
+    end
+    assert(M.sharing == true, 'guest follower must report entry to the host')
+    assert(S.shared_local == 1 and S.shared_driver == 1,
+        'the guest must report itself as the active shared driver')
+    assert(M.lead_armed == true, 'the active guest driver must arm the NightCoop wheel claim')
+    assert(S.claim_wait == false, 'claim_wait_driver must be cleared while the guest drives')
+    assert(M.claim_wait_state == false, 'claim state must be tracked')
+
+    S.leader = 1
+    for _ = 1, 6 do
+        EVENTS.onUpdate(0.05)
+    end
+    assert(M.local_is_authority == true, 'the guest must become the authority after the claim')
+    assert(M.leader_peer == 1, 'the guest must lead its claimed vehicle')
+    assert(M.lead_armed == true, 'the leader must keep the claim while the local driver is active')
+    assert(S.claim_wait == false, 'claim_wait_driver must remain clear while the guest leads')
+
+    S.throttle = 0.0
+    QUEUE[#QUEUE + 1] = {
+        kind = 2,
+        peer = 0,
+        a = 2,
+        data = 'E2|500',
+    }
+    QUEUE[#QUEUE + 1] = {
+        kind = 2,
+        peer = 0,
+        a = 1,
+        data = 'I1|1|200|0|0',
+    }
+    for _ = 1, 4 do
+        EVENTS.onUpdate(0.05)
+    end
+    assert(M.controller == 0, 'the first entrant host must take control when active')
+    assert(M.lead_armed == false, 'the guest must release the claim when the host takes control')
+    assert(S.claim_wait == true, 'claim_wait_driver must be restored when the guest stops driving')
+    assert(S.shared_local == 1 and S.shared_driver == 0,
+        'the guest must publish the host as the handover target when control moves')
+
+elseif SCENARIO == 'claim_shutdown_restore' then
+    for _ = 1, 12 do
+        EVENTS.onUpdate(0.05)
+    end
+    assert(M.lead_armed == true, 'the active guest driver must arm the claim')
+    assert(S.claim_wait == false, 'claim_wait_driver must be cleared')
+    EVENTS.onShutdown()
+    assert(S.claim_wait == true, 'shutdown must restore claim_wait_driver')
+
+elseif SCENARIO == 'host_authority_guestcar' then
+    assert(M.local_is_authority == true, 'host leads the guest car in this case')
+
+    QUEUE[#QUEUE + 1] = {
+        kind = 2,
+        peer = 1,
+        a = 2,
+        data = 'E2|500',
+    }
+    QUEUE[#QUEUE + 1] = {
+        kind = 2,
+        peer = 1,
+        a = 1,
+        data = 'I1|1|200|0|0',
+    }
+    EVENTS.onUpdate(0.016)
+    assert(M.first_peer == 1, 'guest entered the seat first')
+    assert(M.order[1] == 1, 'guest must be first in the order')
+    assert(M.order[2] == 0, 'host authority must be second')
     assert(M.controller == 1, 'guest owner must control while the host is idle')
     local last = REMOTE[#REMOTE]
     assert(last ~= nil and last.active == true, 'guest owner input must be applied remotely')

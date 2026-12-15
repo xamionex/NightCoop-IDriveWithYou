@@ -10,42 +10,22 @@ function P.has_input(throttle, brake, steer, deadzone)
     return input_active(throttle, brake, steer, deadzone or 0.05)
 end
 
-function P.select_controller(owner_active, order, inputs, now, config)
-    if owner_active then
-        return order[1] or 0
-    end
-
+-- order[1] is the first player to enter the shared driver seat and has
+-- priority; the rest follow by seat entry. inputs holds the local player's
+-- input as well as received packets.
+function P.select_priority(order, inputs, now, config, first_hold_until)
     local deadzone = config.input_deadzone or 0.05
     local timeout = config.input_timeout or 0.35
+    local first = order[1]
 
-    for index = 2, #order do
-        local peer = order[index]
-        local input = inputs[peer]
-        if input and (now - input.at) <= timeout then
-            if input_active(input.throttle, input.brake, input.steer, deadzone) then
-                return peer
-            end
-        end
-    end
-
-    return nil
-end
-
--- order[1] is the vehicle's owner and has priority; the rest follow by seat
--- entry. inputs holds the local player's input as well as received packets.
-function P.select_priority(order, inputs, now, config, owner_hold_until)
-    local deadzone = config.input_deadzone or 0.05
-    local timeout = config.input_timeout or 0.35
-    local owner = order[1]
-
-    if owner ~= nil then
-        local input = inputs[owner]
+    if first ~= nil then
+        local input = inputs[first]
         if input and (now - input.at) <= timeout
             and input_active(input.throttle, input.brake, input.steer, deadzone) then
-            return owner
+            return first
         end
-        if owner_hold_until and now < owner_hold_until then
-            return owner
+        if first_hold_until and now < first_hold_until then
+            return first
         end
     end
 
@@ -82,11 +62,7 @@ function P.add(order, peer)
 end
 
 function P.remove(order, peer)
-    if #order == 0 or order[1] == peer then
-        return false
-    end
-
-    for index = #order, 2, -1 do
+    for index = #order, 1, -1 do
         if order[index] == peer then
             table.remove(order, index)
             return true
@@ -96,24 +72,27 @@ function P.remove(order, peer)
     return false
 end
 
-function P.ensure_owner(order, owner)
-    if type(owner) ~= 'number' or owner < 0 then
-        return
-    end
-    if order[1] == owner then
-        return
-    end
+-- Sort the seat-entry order oldest first. Missing entry times go last; equal
+-- times keep a deterministic peer order.
+function P.sort_by_entry(order, entry_ms)
+    table.sort(order, function(left, right)
+        local left_ms = entry_ms and entry_ms[left]
+        local right_ms = entry_ms and entry_ms[right]
 
-    for index = #order, 1, -1 do
-        if order[index] == owner then
-            table.remove(order, index)
+        if left_ms == nil and right_ms == nil then
+            return left < right
         end
-    end
-    table.insert(order, 1, owner)
-end
-
-function P.ensure_host(order)
-    P.ensure_owner(order, 0)
+        if left_ms == nil then
+            return false
+        end
+        if right_ms == nil then
+            return true
+        end
+        if left_ms == right_ms then
+            return left < right
+        end
+        return left_ms < right_ms
+    end)
 end
 
 return P

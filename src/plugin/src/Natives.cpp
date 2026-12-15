@@ -2,6 +2,7 @@
 
 #include "Natives.h"
 
+#include "HandoverHook.h"
 #include "InputHook.h"
 #include "Log.h"
 #include "Plugin.h"
@@ -26,6 +27,11 @@ namespace idwy::natives
         using Frame = RED4ext::CStackFrame;
         using Context = RED4ext::IScriptable;
         using FuncFlags = RED4ext::CBaseFunction::Flags;
+
+        // NightCoop 0.2.2-beta (stock and EEX-patched): the claim_wait_driver
+        // feature flag read when the local player sits at the wheel of a
+        // partner's car while its owner drives. The RVA is in .data.
+        constexpr uintptr_t kClaimWaitRva = 0x188ef99;
 
         void SetLocalVehicle(Context*, Frame* frame, bool* out, int64_t)
         {
@@ -182,6 +188,87 @@ namespace idwy::natives
             }
         }
 
+        // NightCoop 0.2.2-beta (stock and EEX-patched): the claim_wait_driver
+        // flag read when the local player sits at the wheel of a partner's car
+        // while its owner drives. The RVA is in .data. Writing 0 lets the guest
+        // ask for the wheel; NightCoop still decides whether to grant it.
+        // Diagnostic switch, not a persisted NightCoop change.
+        void SetClaimWait(Context*, Frame* frame, bool* out, int64_t)
+        {
+            bool enabled = true;
+            RED4ext::GetParameter(frame, &enabled);
+            frame->code++;
+
+            HMODULE module = GetModuleHandleW(L"NightCoop.dll");
+            bool ok = false;
+            if (module)
+            {
+                auto* flag = reinterpret_cast<uint8_t*>(
+                    reinterpret_cast<uintptr_t>(module) + kClaimWaitRva);
+                const uint8_t before = *flag;
+                if (before > 1)
+                {
+                    log::ErrorF("[idwy:nc] claim_wait_driver byte at +0x%llx is %u, expected 0 or 1; not changed",
+                                static_cast<unsigned long long>(kClaimWaitRva),
+                                static_cast<unsigned>(before));
+                }
+                else
+                {
+                    *flag = enabled ? 1 : 0;
+                    log::InfoF("[idwy:nc] claim_wait_driver %s (was %u, now %u)",
+                               enabled ? "on" : "off",
+                               static_cast<unsigned>(before),
+                               static_cast<unsigned>(*flag));
+                    ok = true;
+                }
+            }
+            else
+            {
+                log::Error("[idwy:nc] NightCoop.dll is not loaded; claim_wait_driver not changed");
+            }
+
+            if (out)
+            {
+                *out = ok;
+            }
+        }
+
+        void GetClaimWait(Context*, Frame* frame, bool* out, int64_t)
+        {
+            frame->code++;
+
+            bool state = false;
+            HMODULE module = GetModuleHandleW(L"NightCoop.dll");
+            if (module)
+            {
+                auto* flag = reinterpret_cast<uint8_t*>(
+                    reinterpret_cast<uintptr_t>(module) + kClaimWaitRva);
+                if (*flag <= 1)
+                {
+                    state = *flag == 1;
+                }
+            }
+
+            if (out)
+            {
+                *out = state;
+            }
+        }
+
+        void SetSharedDriver(Context*, Frame* frame, bool* out, int64_t)
+        {
+            int64_t localPeer = -1;
+            int64_t driverPeer = -1;
+            RED4ext::GetParameter(frame, &localPeer);
+            RED4ext::GetParameter(frame, &driverPeer);
+            frame->code++;
+
+            if (out)
+            {
+                *out = handover::SetSharedDriver(localPeer, driverPeer);
+            }
+        }
+
         void RegisterGlobal(RED4ext::CRTTISystem* rtti,
                             const char* name,
                             RED4ext::ScriptingFunction_t<void*> function,
@@ -262,6 +349,15 @@ namespace idwy::natives
             RegisterGlobal(rtti, "IDWY_SetDebugLogging",
                            reinterpret_cast<RED4ext::ScriptingFunction_t<void*>>(&SetDebugLogging),
                            "Bool", { { "Bool", "enabled" } });
+            RegisterGlobal(rtti, "IDWY_SetClaimWait",
+                           reinterpret_cast<RED4ext::ScriptingFunction_t<void*>>(&SetClaimWait),
+                           "Bool", { { "Bool", "enabled" } });
+            RegisterGlobal(rtti, "IDWY_GetClaimWait",
+                           reinterpret_cast<RED4ext::ScriptingFunction_t<void*>>(&GetClaimWait),
+                           "Bool", {});
+            RegisterGlobal(rtti, "IDWY_SetSharedDriver",
+                           reinterpret_cast<RED4ext::ScriptingFunction_t<void*>>(&SetSharedDriver),
+                           "Bool", { { "Int64", "local_peer" }, { "Int64", "driver_peer" } });
             RegisterGlobal(rtti, "IDWY_Log",
                            reinterpret_cast<RED4ext::ScriptingFunction_t<void*>>(&LogMessage),
                            "Bool", { { "String", "text" } });

@@ -22,7 +22,13 @@ for scenario in \
   guest_authority_owncar \
   host_follower_guestcar \
   host_target_guest_offer \
+  host_target_guest_idle \
   guest_target_host \
+  guest_target_host_idle \
+  guest_target_host_not_first \
+  priority_toggle \
+  guest_active_driver_claim \
+  claim_shutdown_restore \
   host_authority_guestcar
 do
   "${LUA_BIN}" "${ROOT}/tests/smoke_init.lua" "${scenario}"

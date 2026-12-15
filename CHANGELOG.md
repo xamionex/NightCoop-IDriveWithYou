@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.4.3
+
+- Added the NightCoop handover bridge in the RED4ext plugin. CET publishes the active shared driver with `IDWY_SetSharedDriver(local_peer, driver_peer)`. The plugin validates NightCoop 0.2.2 byte sequences before installing runtime hooks.
+- Added a hook at NightCoop RVA `0x5ea608` (VehicleHandover refusal) that routes a matching active-driver handover to the normal allow path at `0x5ea647`, fixing the host refusal `peer 1 took the wheel of the mirror, but our player drives — refused`.
+- Added a hook at NightCoop RVA `0x5b7930` (mirror take-wheel entry) that skips the automatic retake while the local player is not the active shared driver, preventing the old owner from immediately taking the wheel back.
+- The handover target is symmetric: host driving the guest car and guest driving the host car both publish the active controller and transfer local simulation ownership/handover.
+- Added `handover target: local=... driver=...` CET logs and `[idwy:hook] shared driver ... accept_peer=... block_retake=...` plugin logs. The bridge is disabled with a clear log if NightCoop bytes do not match; the remote-input follower path remains as fallback.
+- Local 0.4.2 testing showed the automatic claim working on the partner (`we drive it now ... our player took the wheel`) but the host refusing it and the partner reverting to a mirror. The 0.4.3 bridge addresses that refusal and retake cycle.
+
+## 0.4.2
+
+- Automatic active-driver lead replaces the manual claim test toggle. A non-owner follower that is the selected shared-seat controller clears NightCoop's `claim_wait_driver` flag after `lead_delay` (default 0.20 s). When NightCoop accepts the claim, `EntityLeader` flips and the active driver simulates the car locally, fixing the partner-side follower round trip that caused rubber banding, wonky steering, bulldozer clipping and mirror braking audio.
+- The claim flag is restored when control moves to another player, the local player stops driving or the shared seat ends. Shutdown also restores it.
+- Removed the `idwy_claim_wait_toggle` diagnostic input and the `claim_wait` config. Added `active_driver_lead = true` and `lead_delay = 0.20` to `config.lua`.
+- Added raw throttle/brake/steer values and the claim state to the `authority gate` and `follower gate` logs, plus a one-time `wheel claim armed but NightCoop leader did not flip` diagnostic.
+- The 0.4.1 partner log showed the partner as follower for the whole run, NightCoop refusing the wheel with `claim_wait_driver`, and the host-car mirror in local `RideInPhysics` with no distance to the owner's track. That explains why only the partner saw the motion, collision and audio symptoms.
+
+## 0.4.1
+
+- Added the in-game active-driver claim test toggle. A root-level CET Input named “Toggle active-driver claim test (diagnostic)” flips NightCoop’s `claim_wait_driver` flag and shows ON/OFF. Bind it once in CET -> Bindings -> Inputs and press it on both machines.
+- Added `IDWY_GetClaimWait` so the toggle reads the actual NightCoop flag before flipping it. The existing console path `Game.IDWY_SetClaimWait(false/true)` remains.
+- Added a second in-game toggle, “Toggle priority notifications (diagnostic)”, which turns the “You have driving priority” HUD messages off and on. The default comes from `priority_notifications` in `config.lua`.
+- Fixed seat entry while the partner is parked at the wheel. The 0.3.6/0.4.0 driving gate now applies only to the hint, so the bound share key still calls the direct mount while the partner is sitting still and sharing or offering the seat. The hint remains limited to the first entrant who is actively driving.
+- The 0.4.0 live log showed the partner as first in the seat (`order=1,0`, `first=1`) but still a follower; the host stayed authority and applied the remote input (`controller=1 remote=true`). The toggle exists to test the active-driver lead that should remove that round trip.
+
+## 0.4.0
+
+- Priority is now seat-entry order in the shared driver seat: the first entrant has top priority, then the other occupants by entry time. Vehicle ownership no longer forces priority.
+- Protocol 4: `ENTER` carries the shared-time seat entry stamp (`E2|<ms>`). The authority sorts occupants oldest first and broadcasts that order.
+- The seat hint waits for the first entrant and the active controller, not the vehicle owner.
+- Added diagnostic `perf_log` timings, `share target`/hint logs, and a `proximity_checks` switch that leaves the mod registered while disabling the hint and direct-mount target checks.
+- Added defensive optimizations: on-foot follower tick early-out, 5 Hz hint target, hint hysteresis/clear radius, peer-mod/flags/vehicle-class caches, and a 10 Hz receive poll while on foot.
+- Renamed `owner_idle_grace` to `first_idle_grace`; `owner_hold_until` to `first_hold_until`; `priority_peer` to `first_peer`.
+- Same protocol 4 is required on every player.
+- Added an experimental `claim_wait` switch. With `claim_wait = false`, the plugin clears NightCoop's `claim_wait_driver` data flag so a guest may ask for the wheel while the owner drives. NightCoop still decides whether to grant it. The flag is restored on shutdown; this is a diagnostic test for the active-driver lead, not the default.
+
+## 0.3.6
+
+- The seat hint now appears only while the other player is the vehicle's priority owner and the active controller. An idle partner no longer shows the hint.
+- The direct mount uses the same gate, so the input is only armed while that condition holds.
+- A guest on foot already read the host's control state. A host on foot now reads the offered guest authority's control state, so both directions use the same driving check.
+- Added smoke scenarios for an active and an idle partner on both entry paths.
+
 ## 0.3.5
 
 - The seat hint now shows the key actually bound to `idwy_share_driver_seat` through CET's `GetBind`. Binding V shows “Press V”; rebinding updates the hint.

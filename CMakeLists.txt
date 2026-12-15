@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
   NightCoopIDriveWithYou
-  VERSION 0.3.5
+  VERSION 0.4.3
   DESCRIPTION "NightCoop shared driver seat and remote driving bridge"
   LANGUAGES CXX
 )
@@ -60,6 +60,8 @@ if(IDWY_BUILD_PLUGIN)
     src/plugin/src/InputHook.cpp
     src/plugin/src/InputHook.h
     src/plugin/src/Log.h
+    src/plugin/src/HandoverHook.cpp
+    src/plugin/src/HandoverHook.h
     src/plugin/src/Main.cpp
     src/plugin/src/Natives.cpp
     src/plugin/src/Natives.h
