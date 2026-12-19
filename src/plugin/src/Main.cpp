@@ -24,7 +24,7 @@ namespace idwy
         context.sdk = sdk;
 
         log::InfoF("[idwy] loaded v%s", kVersionString);
-        log::Info("[idwy] this build targets Cyberpunk 2077 2.5 and NightCoop 0.2.2-beta");
+        log::Info("[idwy] this build targets Cyberpunk 2077 2.51 and NightCoop 0.2.3-beta");
 
         natives::Register();
         input_hook::Attach(handle, sdk);

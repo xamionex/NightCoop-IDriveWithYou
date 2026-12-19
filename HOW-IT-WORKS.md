@@ -223,8 +223,8 @@ NightCoop's vehicle stream.
 
 0.4.2 makes the active driver the simulation leader automatically. When the
 local follower is the selected shared-seat controller, the addon clears
-NightCoop's `claim_wait_driver` data flag at RVA `0x188ef99` in the installed
-0.2.2 EEX-patched DLL. When NightCoop accepts the claim, `EntityLeader` flips,
+NightCoop's `claim_wait_driver` data flag at RVA `0x1d20954` in the
+NightCoop 0.2.3 DLL, after checking the instruction that reads it. When NightCoop accepts the claim, `EntityLeader` flips,
 the existing authority/follower ticks follow, and the active driver's game
 simulates the car locally: steering, collision and vehicle audio are local, and
 the other client follows a mirror.
@@ -233,12 +233,12 @@ Local 0.4.2 testing showed the guest taking the wheel but the host refusing it:
 `peer 1 took the wheel of the mirror, but our player drives — refused`. 0.4.3
 adds a runtime handover bridge in the RED4ext plugin. CET publishes the active
 shared driver through `IDWY_SetSharedDriver(local, driver)`. The plugin validates
-the NightCoop 0.2.2 instruction bytes, then hooks two paths:
+the NightCoop 0.2.3 instruction bytes, then hooks two paths:
 
-- `0x5ea608` (the handover refusal branch) routes a matching partner handover
-  to NightCoop's normal allow path at `0x5ea647` (`0x1805ab500`), so the host
+- `0x6ddc6e` (the handover refusal branch) routes a matching partner handover
+  to NightCoop's normal allow path at `0x6ddcb7`, so the host
   accepts the partner as the local driver.
-- `0x5b7930` (the mirror take-wheel entry) returns early while the local player
+- `0x6a4f80` (the mirror take-wheel entry) returns early while the local player
   is not the active shared driver, preventing the old owner from retaking the
   wheel after NightCoop's handover pause.
 
@@ -275,8 +275,8 @@ If live testing shows that NightCoop refuses the duplicate seat even with the
 direct mount, the fallback is a minimal native patch with a combined recipe.
 That recipe must accept both:
 
-- stock NightCoop 0.2.2 DLL: `962DDC7BB525F8FE54D3E42FC29FCE4C639570C706C8493249C94F675139329E`
-- Equipment-EX bridge DLL: `5EBEA7DE1D00EB12DF5C60E55F3D5E75C261E18485ACFFA42426C7E472A08B70`
+- stock NightCoop 0.2.3 DLL: `278F6BD3969E8D11FC5C784628F94D6E20813D7FB9A49D286EBF5271BF0F4871`
+- Equipment-EX bridge DLL: `E4103110627B23F1226F60819E812D5C78205E4B96B322E6350B974653CDFA24`
 
 The combined output must preserve the bridge changes and prove that the new
 patch ranges do not overlap the outfit, selector, CRC or PE header edits. That

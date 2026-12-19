@@ -2,6 +2,10 @@
 
 ## 0.4.4
 
+- Ported to NightCoop 0.2.3-beta for Cyberpunk 2077 2.51. NightCoop 0.2.2 is no longer supported.
+- Moved the handover bridge to the 0.2.3 refusal path (RVA `0x6ddc6e`, allow path `0x6ddcb7`) and mirror take-wheel entry (RVA `0x6a4f80`). The sending peer is now in `r15d`, and the overwritten refusal prologue is 10 bytes.
+- Moved `claim_wait_driver` to RVA `0x1d20954`. The plugin now verifies the instruction that reads the flag before reading or writing it. 0.4.3 running on NightCoop 0.2.3 disabled the handover bridge but still wrote to the old 0.2.2 address.
+- The 0.2.3 port is checked statically and by compile only and has not been tested in co-op yet.
 - Made diagnostics silent by default and opt-in. With no `debug.flag` next to `init.lua` (or in the game working directory), the CET addon emits no `[IDWY]` console lines, the RED4ext plugin writes no log lines, and the redscript helper emits no `[IDWY][reds]` lines.
 - An empty `debug.flag` next to `init.lua` enables CET diagnostics; when CET resolves the plugin, it calls `IDWY_SetDebugLogging(true)` so the same flag enables the plugin log. The flag is read when `init.lua` loads; restart the game or reload the mod after changing it.
 - Removed diagnostic hot-path work when off: no per-frame timing, no per-second authority/follower gate counter queries, no diagnostic plugin-native calls (`IDWY_GetInputAgeMs`, `IDWY_GetHookCount`, `IDWY_GetApplyCount`) and no error string formatting on protected failures.

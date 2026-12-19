@@ -1,6 +1,6 @@
 # Validation plan
 
-Current status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge and 0.4.4 opt-in diagnostics are pending live testing.**
+Current status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge, the 0.4.4 port to NightCoop 0.2.3 and the 0.4.4 opt-in diagnostics are pending live testing.**
 
 0.3.4 fixed the 0.3.3 `EntityIsMine` argument (`EntityID`, not a vehicle object) and added the reverse direction. The car owner has priority: the host in the host's car, the guest in the guest's car. NightCoop's current vehicle leader is the simulation authority; the other player forwards input to it. Each client can log `authority gate:` or `follower gate:` once per second while mounted when `debug.flag` is present.
 
@@ -27,7 +27,7 @@ Current status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharin
 | `tests/test_priority.lua` under Lua 5.4 and LuaJIT | passed |
 | Mocked CET role/priority smoke tests (13 scenarios, including active-driver target publication, automatic claim and shutdown restore) under Lua 5.1, Lua 5.4, Lua 5.5 and LuaJIT | passed |
 | Silent default diagnostics, zero perf timing and zero diagnostic counter queries when `debug.flag` is absent, plus debug-on detection from `init.lua`'s directory and the working directory | passed |
-| Handover hook byte validation against NightCoop 0.2.2-beta (RVAs `0x5ea608`, `0x5b7930`) | passed (static) |
+| Handover hook byte validation against stock and EEX-patched NightCoop 0.2.3-beta (RVAs `0x6ddc6e`, `0x6a4f80`, flag read at `0x6a517d`) | passed (static) |
 | Plugin registers `IDWY_SetClaimWait`/`IDWY_GetClaimWait`; CET registers the priority-notification and seat-share inputs | passed (static) |
 | Redscript compile with the game's `engine/tools/scc.exe` against `final.redscripts` and the NightCoop SDK declarations | passed |
 | Runtime package build and manifest hash verification | passed |
@@ -37,7 +37,7 @@ Current status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharin
 Build artifacts:
 
 - Plugin: `build-mingw/bin/NightCoopIDriveWithYou.dll`
-- SHA256: `E1E47616D6ED6CCD34875797307BB376900B4B625CE971A2AFCACF90C83B1929`
+- SHA256: `FCE6392A693140A2BC7C8FDA8FFD627AAA5ED2574D3610178015651B979B9EA5`
 - Runtime package: `dist/NightCoop-IDriveWithYou-v0.4.4.zip`
 - Source bundle: `NightCoop-IDriveWithYou-Source-v0.4.4.zip`
 - The build scripts print the final package and source bundle SHA256 values; the release hashes are also recorded outside the package.

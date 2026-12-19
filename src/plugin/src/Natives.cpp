@@ -17,6 +17,7 @@
 #include <RED4ext/Scripting/Utils.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <utility>
 
@@ -28,10 +29,21 @@ namespace idwy::natives
         using Context = RED4ext::IScriptable;
         using FuncFlags = RED4ext::CBaseFunction::Flags;
 
-        // NightCoop 0.2.2-beta (stock and EEX-patched): the claim_wait_driver
-        // feature flag read when the local player sits at the wheel of a
-        // partner's car while its owner drives. The RVA is in .data.
-        constexpr uintptr_t kClaimWaitRva = 0x188ef99;
+        // NightCoop 0.2.3-beta (stock and EEX-patched): the claim_wait_driver feature flag in .data, and the instruction in the mirror take-wheel path that reads it.
+        constexpr uintptr_t kClaimWaitRva = 0x1d20954;
+        constexpr uintptr_t kClaimWaitReadRva = 0x6a517d;
+        constexpr uint8_t kClaimWaitRead[7] = {0x0f, 0xb6, 0x05, 0xd0, 0xb7, 0x67, 0x01};
+
+        // Returns nullptr unless the loaded NightCoop build is the one the flag address belongs to.
+        uint8_t* ClaimWaitFlag(HMODULE module)
+        {
+            const auto base = reinterpret_cast<uintptr_t>(module);
+            if (std::memcmp(reinterpret_cast<const void*>(base + kClaimWaitReadRva), kClaimWaitRead, sizeof(kClaimWaitRead)) != 0)
+            {
+                return nullptr;
+            }
+            return reinterpret_cast<uint8_t*>(base + kClaimWaitRva);
+        }
 
         void SetLocalVehicle(Context*, Frame* frame, bool* out, int64_t)
         {
@@ -188,11 +200,8 @@ namespace idwy::natives
             }
         }
 
-        // NightCoop 0.2.2-beta (stock and EEX-patched): the claim_wait_driver
-        // flag read when the local player sits at the wheel of a partner's car
-        // while its owner drives. The RVA is in .data. Writing 0 lets the guest
-        // ask for the wheel; NightCoop still decides whether to grant it.
-        // Diagnostic switch, not a persisted NightCoop change.
+        // Writing 0 lets the guest ask for the wheel while its owner drives, and NightCoop still decides whether to grant it.
+        // This is a runtime switch, not a persisted NightCoop change.
         void SetClaimWait(Context*, Frame* frame, bool* out, int64_t)
         {
             bool enabled = true;
@@ -203,10 +212,13 @@ namespace idwy::natives
             bool ok = false;
             if (module)
             {
-                auto* flag = reinterpret_cast<uint8_t*>(
-                    reinterpret_cast<uintptr_t>(module) + kClaimWaitRva);
-                const uint8_t before = *flag;
-                if (before > 1)
+                auto* flag = ClaimWaitFlag(module);
+                const uint8_t before = flag ? *flag : 0;
+                if (!flag)
+                {
+                    log::Error("[idwy:nc] NightCoop is not 0.2.3-beta; claim_wait_driver not changed");
+                }
+                else if (before > 1)
                 {
                     log::ErrorF("[idwy:nc] claim_wait_driver byte at +0x%llx is %u, expected 0 or 1; not changed",
                                 static_cast<unsigned long long>(kClaimWaitRva),
@@ -241,9 +253,8 @@ namespace idwy::natives
             HMODULE module = GetModuleHandleW(L"NightCoop.dll");
             if (module)
             {
-                auto* flag = reinterpret_cast<uint8_t*>(
-                    reinterpret_cast<uintptr_t>(module) + kClaimWaitRva);
-                if (*flag <= 1)
+                const auto* flag = ClaimWaitFlag(module);
+                if (flag && *flag <= 1)
                 {
                     state = *flag == 1;
                 }

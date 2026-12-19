@@ -1,6 +1,6 @@
 # EulaliaWorks NightCoop-IDriveWithYou
 
-Status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge and 0.4.4 opt-in diagnostics are pending live testing.**
+Status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge, the 0.4.4 port to NightCoop 0.2.3 and the 0.4.4 opt-in diagnostics are pending live testing.**
 
 0.3.4 fixed the 0.3.3 `EntityIsMine` call: NightCoop's native takes an `EntityID`, not a vehicle object, so the old call returned `nil` and kept the follower gate closed. It also made the seat share direction-neutral: a guest can enter the host's occupied driver seat, and the host can enter a guest's occupied driver seat. The vehicle's owner keeps driving priority; the other player takes over when the owner is idle. NightCoop's current vehicle leader is the simulation authority, and the follower forwards input to it. Live co-op on 2026-12-14 passed in both directions.
 
@@ -16,9 +16,11 @@ Status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5
 
 0.4.3 adds the NightCoop handover bridge in the RED4ext plugin. Local 0.4.2 tests showed the guest taking the wheel and the host refusing it (`peer 1 took the wheel of the mirror, but our player drives — refused`), so the partner reverted to a mirror. The plugin now validates and hooks the NightCoop 0.2.2 refusal path at RVA `0x5ea608` to accept the active shared driver's handover, and the mirror take path at RVA `0x5b7930` to stop the old owner automatically retaking the wheel while the partner remains the active controller. CET publishes the active shared driver through `IDWY_SetSharedDriver`. The bridge is symmetric, only applies while our shared driver seat is active, validates instruction bytes before attaching, and falls back to the remote-input path if the NightCoop build does not match. No NightCoop DLL file is replaced.
 
-0.4.4 makes diagnostic logging silent by default and opt-in. Create an empty `debug.flag` next to `init.lua` and restart or reload the mod to enable `[IDWY]` console diagnostics and the RED4ext plugin log. Without the flag, diagnostics are skipped entirely: no CET console output, no plugin log lines and no `[IDWY][reds]` output. `perf_log` now defaults to `false` and requires both `debug.flag` and `perf_log = true`; the unused `debug` config entry is removed. Wire protocol, registration identifiers and driving behavior are unchanged.
+0.4.4 targets NightCoop 0.2.3-beta for Cyberpunk 2077 2.51. The handover refusal path is at RVA `0x6ddc6e`, the mirror take path at `0x6a4f80` and the `claim_wait_driver` flag at `0x1d20954`, each validated against the loaded bytes before use.
 
-This project lets NightCoop players share an occupied driver seat in either direction and share driving control with an explicit priority order. It is built for the same setup as the Equipment-EX bridge: Cyberpunk 2077 2.5 and NightCoop 0.2.2-beta.
+0.4.4 also makes diagnostic logging silent by default and opt-in. Create an empty `debug.flag` next to `init.lua` and restart or reload the mod to enable `[IDWY]` console diagnostics and the RED4ext plugin log. Without the flag, diagnostics are skipped entirely: no CET console output, no plugin log lines and no `[IDWY][reds]` output. `perf_log` now defaults to `false` and requires both `debug.flag` and `perf_log = true`; the unused `debug` config entry is removed. Wire protocol, registration identifiers and driving behavior are unchanged.
+
+This project lets NightCoop players share an occupied driver seat in either direction and share driving control with an explicit priority order. It is built for the same setup as the Equipment-EX bridge: Cyberpunk 2077 2.51 and NightCoop 0.2.3-beta.
 
 ## What it does
 
@@ -31,8 +33,8 @@ This project lets NightCoop players share an occupied driver seat in either dire
 
 ## Requirements
 
-- Cyberpunk 2077 2.5.
-- NightCoop 0.2.2-beta for 2.5, installed on every player.
+- Cyberpunk 2077 2.51.
+- NightCoop 0.2.3-beta for 2.51, installed on every player.
 - RED4ext, installed by NightCoop.
 - Cyber Engine Tweaks, installed on every player.
 - The same version of this mod on every player. The NightCoop SDK registration flag is `NeededByAll`.
@@ -89,7 +91,7 @@ python3 build_mod_package.py --plugin-dll build-mingw/bin/NightCoopIDriveWithYou
 Build result on 2026-12-19:
 
 - MinGW-w64 GCC 16.2.0, C++23, static RED4ext SDK and static runtime libraries.
-- Plugin DLL: `14049950` bytes, SHA256 `E1E47616D6ED6CCD34875797307BB376900B4B625CE971A2AFCACF90C83B1929`.
+- Plugin DLL: `14049950` bytes, SHA256 `FCE6392A693140A2BC7C8FDA8FFD627AAA5ED2574D3610178015651B979B9EA5`.
 - Runtime package: `dist/NightCoop-IDriveWithYou-v0.4.4.zip`
 - Source bundle: `NightCoop-IDriveWithYou-Source-v0.4.4.zip`
 - The build scripts print the final package and source bundle SHA256 values; the release hashes are also recorded outside the package.
@@ -130,9 +132,9 @@ See `VALIDATION.md` for the full matrix.
 - Only throttle, brake and steering are forwarded. Handbrake and other vehicle actions are not part of the spike.
 - Other mods that rewrite the same vehicle input fields can conflict. Test load order or disable the overlapping feature.
 - Bikes are supported on paper but the one-seat camera and lean behavior need live testing.
-- The plugin pins game 2.5 input offsets and the RED4ext hook hash. A game update needs a new port.
+- The plugin pins game 2.5 input offsets (unchanged on 2.51) and the RED4ext hook hash. A game update needs a new port.
 - Protocol 4 requires the same 0.4.4 build on every player. NightCoop's `NeededByAll` flag refuses a mixed version.
-- The handover bridge is automatic and symmetric for the active shared driver. Its NightCoop 0.2.2 RVAs are validated at load; a different NightCoop build disables the bridge and keeps the remote-input follower path. Host takeover hands control back through the controller change and the same bridge; if NightCoop does not reclaim within its handover pause, the opt-in logs show the pending handover.
+- The handover bridge is automatic and symmetric for the active shared driver. Its NightCoop 0.2.3 RVAs are validated at load; a different NightCoop build disables the bridge and keeps the remote-input follower path. Host takeover hands control back through the controller change and the same bridge; if NightCoop does not reclaim within its handover pause, the opt-in logs show the pending handover.
 
 ## Source layout
 

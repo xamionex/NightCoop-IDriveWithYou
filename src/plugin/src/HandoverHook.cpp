@@ -13,18 +13,18 @@ namespace idwy::handover
 {
     namespace
     {
-        // NightCoop 0.2.2-beta (stock and EEX-patched) vehicle handover paths.
+        // NightCoop 0.2.3-beta (stock and EEX-patched) vehicle handover paths.
         // The refusal branch is reached when a peer takes the wheel of our own
         // car while our player sits at the wheel. The mirror take branch lets
         // a lower peer retake a mirror after the handover pause.
-        constexpr uintptr_t kHandoverRefusalRva = 0x5ea608;
-        constexpr uintptr_t kHandoverAllowRva = 0x5ea647;
-        constexpr uintptr_t kHandoverContinueRva = 0x5ea60f;
-        constexpr uintptr_t kMirrorTakeRva = 0x5b7930;
-        constexpr uintptr_t kMirrorContinueRva = 0x5b7935;
+        constexpr uintptr_t kHandoverRefusalRva = 0x6ddc6e;
+        constexpr uintptr_t kHandoverAllowRva = 0x6ddcb7;
+        constexpr uintptr_t kHandoverContinueRva = 0x6ddc78;
+        constexpr uintptr_t kMirrorTakeRva = 0x6a4f80;
+        constexpr uintptr_t kMirrorContinueRva = 0x6a4f85;
 
-        // mov rdx, rsi; lea rcx, [rbp - 0x70] (the overwritten refusal prologue).
-        constexpr uint8_t kRefusalOriginal[7] = {0x48, 0x8b, 0xd6, 0x48, 0x8d, 0x4d, 0x90};
+        // mov rdx, r14; lea rcx, [rbp + 0x3e0] (the overwritten refusal prologue).
+        constexpr uint8_t kRefusalOriginal[10] = {0x49, 0x8b, 0xd6, 0x48, 0x8d, 0x8d, 0xe0, 0x03, 0x00, 0x00};
         // push rbp; push rbx; push rsi; push rdi.
         constexpr uint8_t kMirrorOriginal[5] = {0x40, 0x55, 0x53, 0x56, 0x57};
 
@@ -38,7 +38,7 @@ namespace idwy::handover
         bool g_failed = false;
         uintptr_t g_base = 0;
         uintptr_t g_cave = 0;
-        uint8_t g_savedRefusal[7]{};
+        uint8_t g_savedRefusal[sizeof(kRefusalOriginal)]{};
         uint8_t g_savedMirror[5]{};
 
         void WriteAt(uint8_t*& cursor, const void* data, size_t size)
@@ -196,7 +196,7 @@ namespace idwy::handover
             std::memcmp(mirrorSite, kMirrorOriginal, sizeof(kMirrorOriginal)) != 0)
         {
             g_failed = true;
-            log::ErrorF("[idwy:hook] NightCoop handover sites do not match 0.2.2-beta; handover bridge disabled "
+            log::ErrorF("[idwy:hook] NightCoop handover sites do not match 0.2.3-beta; handover bridge disabled "
                         "(refusal=%02x %02x %02x %02x, mirror=%02x %02x %02x %02x)",
                         refusalSite[0], refusalSite[1], refusalSite[2], refusalSite[3],
                         mirrorSite[0], mirrorSite[1], mirrorSite[2], mirrorSite[3]);
@@ -230,9 +230,9 @@ namespace idwy::handover
         //   else execute the overwritten refusal prologue and continue.
         uint8_t* p1 = code;
         WriteMovRax(p1, reinterpret_cast<uint64_t>(&g_acceptPeer));
-        WriteByte(p1, 0x44); // cmp dword ptr [rax], r14d
+        WriteByte(p1, 0x44); // cmp dword ptr [rax], r15d (the sending peer)
         WriteByte(p1, 0x39);
-        WriteByte(p1, 0x30);
+        WriteByte(p1, 0x38);
         WriteByte(p1, 0x0f); // je allow (patched below)
         WriteByte(p1, 0x84);
         const size_t jeDisplacementOffset = static_cast<size_t>(p1 - code);
@@ -264,7 +264,7 @@ namespace idwy::handover
         std::memcpy(g_savedRefusal, refusalSite, sizeof(g_savedRefusal));
         std::memcpy(g_savedMirror, mirrorSite, sizeof(g_savedMirror));
 
-        uint8_t refusalPatch[7]{0xe9, 0, 0, 0, 0, 0x90, 0x90};
+        uint8_t refusalPatch[sizeof(kRefusalOriginal)]{0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90};
         const uintptr_t refusalAddress = g_base + kHandoverRefusalRva;
         const int64_t refusalDelta = static_cast<int64_t>(stub1) - static_cast<int64_t>(refusalAddress + 5);
         if (refusalDelta < std::numeric_limits<int32_t>::min() || refusalDelta > std::numeric_limits<int32_t>::max())

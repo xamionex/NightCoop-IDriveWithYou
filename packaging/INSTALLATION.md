@@ -19,13 +19,13 @@ driver and the old owner does not immediately retake the wheel. The active
 driver simulates the car locally (steering, collision and audio) while the
 other player follows a mirror. 0.4.4 makes all diagnostics silent by default
 and opt-in with an empty `debug.flag` next to `init.lua`; `perf_log` now
-defaults to `false` and also requires `debug.flag`. Every player needs the
-same build.
+defaults to `false` and also requires `debug.flag`. 0.4.4 targets
+NightCoop 0.2.3-beta for 2.51. Every player needs the same build.
 
 ## Requirements
 
-- Cyberpunk 2077 2.5.
-- NightCoop 0.2.2-beta for 2.5 on every player.
+- Cyberpunk 2077 2.51.
+- NightCoop 0.2.3-beta for 2.51 on every player.
 - RED4ext and Cyber Engine Tweaks on every player.
 - The same version of this mod on every player.
 
@@ -71,7 +71,7 @@ The package ZIP has a `payload` folder at its root. A manual install copies the 
 
 The hint follows the current CET bind and updates after a rebind. If the input is unbound, the hint asks for a bind and recommends F. CET does not let a mod set a default binding, so the one-time bind is required.
 
-0.4.3 makes the active-driver handover automatic. There is no claim toggle to bind or press. When the selected shared-seat controller is the partner, the addon publishes the handover target through `IDWY_SetSharedDriver`, the plugin accepts NightCoop's handover on the host side and blocks the old owner's retake while the partner remains the active controller. The driver simulates the car locally and the other player sees a mirror. When control moves back to the other player, the target changes and the vehicle hands back. If the NightCoop 0.2.2 handover bytes do not match, the plugin stays quiet by default and keeps the remote-input path; with `debug.flag` present it logs that the bridge is disabled. Bind “Toggle priority notifications (diagnostic)” to hide or show the priority HUD.
+0.4.3 makes the active-driver handover automatic. There is no claim toggle to bind or press. When the selected shared-seat controller is the partner, the addon publishes the handover target through `IDWY_SetSharedDriver`, the plugin accepts NightCoop's handover on the host side and blocks the old owner's retake while the partner remains the active controller. The driver simulates the car locally and the other player sees a mirror. When control moves back to the other player, the target changes and the vehicle hands back. If the NightCoop 0.2.3 handover bytes do not match, the plugin stays quiet by default and keeps the remote-input path; with `debug.flag` present it logs that the bridge is disabled. Bind “Toggle priority notifications (diagnostic)” to hide or show the priority HUD.
 
 The hint appears only while the partner is the first entrant and is actively driving. The direct mount stays armed while the partner is at the wheel and sharing or offering the seat, so pressing the key while the partner is parked still mounts the shared seat.
 

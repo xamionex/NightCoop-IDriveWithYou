@@ -3,7 +3,7 @@ An unofficial NightCoop addon that lets two players share an occupied driver sea
 
 It lets a guest enter the host's occupied driver seat, and the host enter a guest's occupied driver seat. The first player to enter the shared driver seat has priority while giving input; the next entrant takes over while the first is idle. Vehicle ownership does not add priority. NightCoop's current vehicle leader runs the simulation; when NightCoop accepts the active driver's wheel claim, that player simulates the car locally and the other client follows a mirror.
 
-Current release: [b]v0.4.4[/b] for [b]Cyberpunk 2077 2.5[/b] and [b]NightCoop 0.2.2-beta[/b] (protocol 4).
+Current release: [b]v0.4.4[/b] for [b]Cyberpunk 2077 2.51[/b] and [b]NightCoop 0.2.3-beta[/b] (protocol 4).
 The input is a CET Input named [b]Share the driver seat[/b]. Its hint follows the key currently bound.
 
 [size=4][b]What it does[/b][/size]
@@ -27,8 +27,8 @@ Diagnostics are silent by default. With no debug.flag next to init.lua, the addo
 
 [size=4][b]Requirements[/b][/size]
 
-- Cyberpunk 2077 2.5
-- NightCoop 0.2.2-beta for game 2.5, installed on every player
+- Cyberpunk 2077 2.51
+- NightCoop 0.2.3-beta for game 2.51, installed on every player
 - RED4ext, installed by NightCoop
 - Cyber Engine Tweaks, installed on every player
 - The same version of this mod on every player
@@ -39,7 +39,7 @@ The Equipment-EX bridge is optional. This addon does not change NightCoop.dll an
 
 [size=4][b]Vortex or Amethyst[/b][/size]
 1. Fully close Cyberpunk 2077.
-2. Install NightCoop 0.2.2-beta, RED4ext and Cyber Engine Tweaks first.
+2. Install NightCoop 0.2.3-beta, RED4ext and Cyber Engine Tweaks first.
 3. Install the v0.4.4 ZIP on every player and deploy. There are no FOMOD variants.
 4. Restart every participating game.
 
@@ -74,7 +74,7 @@ Do not extract into a second nested Cyberpunk 2077 folder.
 
 [size=4][b]Status and known issues[/b][/size]
 
-The 0.3.4 seat sharing passed live co-op on 2026-12-14 in both directions: guest into the host's car and host into the guest's car, no crash. The 0.3.5 bind hint passed live on 2026-12-14: the hint followed the bound key and the input fired. The 0.4.0 first-in priority was observed in the live log. The 0.4.3 handover bridge and 0.4.4 opt-in diagnostics are compiled and statically checked but still pending live testing. The Equipment-EX bridge stayed installed.
+The 0.3.4 seat sharing passed live co-op on 2026-12-14 in both directions: guest into the host's car and host into the guest's car, no crash. The 0.3.5 bind hint passed live on 2026-12-14: the hint followed the bound key and the input fired. The 0.4.0 first-in priority was observed in the live log. The 0.4.3 handover bridge, the 0.4.4 port to NightCoop 0.2.3 and the 0.4.4 opt-in diagnostics are compiled and statically checked but still pending live testing. The Equipment-EX bridge stayed installed.
 
 Known limitations:
 
@@ -85,8 +85,8 @@ Known limitations:
 - NPC-driven quest cars, tanks and AVs are not shared.
 - The input only fires on the driver's side within 3.5 m; a rear-left door is not distinguished from the driver door.
 - Other mods that rewrite the same vehicle input fields can conflict.
-- The plugin pins game 2.5 input offsets and the RED4ext hook hash. A game update needs a new port.
-- The handover bridge is validated against NightCoop 0.2.2-beta bytes. A different NightCoop build disables the bridge and keeps the remote-input path.
+- The plugin pins game 2.5 input offsets (unchanged on 2.51) and the RED4ext hook hash. A game update needs a new port.
+- The handover bridge is validated against NightCoop 0.2.3-beta bytes. A different NightCoop build disables the bridge and keeps the remote-input path.
 - Protocol 4 requires the same build on every player.
 - CET requires a one-time bind. The mod cannot set a default binding.
 
@@ -132,7 +132,7 @@ The Equipment-EX bridge is optional and is not modified by this addon.
 Source and verification files: https://github.com/xamionex/NightCoop-IDriveWithYou
 
 Verified build: NightCoopIDriveWithYou.dll
-SHA256: E1E47616D6ED6CCD34875797307BB376900B4B625CE971A2AFCACF90C83B1929
+SHA256: FCE6392A693140A2BC7C8FDA8FFD627AAA5ED2574D3610178015651B979B9EA5
 
 Runtime package v0.4.4
-SHA256: 31FA7BD3D3DB0796C1A10C2A76ED5F88FAD3F76BB404DB9651B3C58121169F24
+SHA256: F10B91CBB5C8D26BC0F03AFE59939C9C8EAD4A62F7B031F4AE2FBC009850C0D8
