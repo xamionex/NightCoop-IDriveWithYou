@@ -9,24 +9,16 @@
 // partner who is at the wheel and whose seat is offered.
 
 @if(ModuleExists("NightCoop"))
-private func IDWY_Log(text: String) -> Void {
-  NightCoopSdk.Log("eulaliaworks.idrivewithyou", 1, text);
-}
-
-@if(ModuleExists("NightCoop"))
 public func IDWY_ForceDriverMountPeer(peer: Int32) -> Bool {
   if !NightCoopSdk.InSession() {
-    IDWY_Log("[IDWY][reds] force mount refused: not in a session");
     return false;
   }
 
   let localPeer = NightCoopSdk.LocalPeer();
   if peer == localPeer {
-    IDWY_Log("[IDWY][reds] force mount refused: that is our own seat");
     return false;
   }
   if !NightCoopSdk.PeerInOurWorld(peer) {
-    IDWY_Log("[IDWY][reds] force mount refused: peer is not in our world");
     return false;
   }
 
@@ -34,7 +26,6 @@ public func IDWY_ForceDriverMountPeer(peer: Int32) -> Bool {
   // on the mod channel; the CET addon already checked the offer and the flags.
   if peer == 0 {
     if !Equals(NightCoopSdk.GetState("eulaliaworks.idrivewithyou", "share_driver_seat"), "1") {
-      IDWY_Log("[IDWY][reds] force mount refused: host share state is off");
       return false;
     }
   }
@@ -47,17 +38,14 @@ public func IDWY_ForceDriverMountPeer(peer: Int32) -> Bool {
 
   let vehicleID = NightCoopSdk.EntityOfRef(NightCoopSdk.PartnerVehicle(peer));
   if !EntityID.IsDefined(vehicleID) {
-    IDWY_Log("[IDWY][reds] force mount refused: peer vehicle is not here");
     return false;
   }
   if NightCoopSdk.EntityIsMine(vehicleID) == 1 {
-    IDWY_Log("[IDWY][reds] force mount refused: vehicle is ours, not a partner's");
     return false;
   }
 
   let vehicle = GameInstance.FindEntityByID(game, vehicleID) as VehicleObject;
   if !IsDefined(vehicle) {
-    IDWY_Log("[IDWY][reds] force mount refused: vehicle entity is not here");
     return false;
   }
 
@@ -79,7 +67,6 @@ public func IDWY_ForceDriverMountPeer(peer: Int32) -> Bool {
   request.mountData = mountData;
   request.preservePositionAfterMounting = false;
   GameInstance.GetMountingFacility(game).Mount(request);
-  IDWY_Log("[IDWY][reds] forced driver mount requested for peer " + IntToString(peer));
   return true;
 }
 

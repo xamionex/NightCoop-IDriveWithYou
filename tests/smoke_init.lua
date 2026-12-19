@@ -3,6 +3,8 @@
 
 local REPO = arg[0]:gsub('[^/\\]+$', '') .. '..'
 local SCENARIO = arg[1]
+local EXPECT_DEBUG = arg[2] == 'debug_on'
+local MOD_ROOT = os.getenv('IDWY_MOD_ROOT') or (REPO .. '/src/cet/NightCoopIDriveWithYou')
 local OUTPUT = {}
 local MESSAGES = {}
 local EVENTS = {}
@@ -12,6 +14,10 @@ local SENT = {}
 local REMOTE = {}
 local MOUNTS = {}
 local STATE_WRITES = {}
+local CLOCK_CALLS = 0
+local AGE_CALLS = 0
+local HOOK_COUNT_CALLS = 0
+local APPLY_COUNT_CALLS = 0
 
 local function log(...)
     local parts = {}
@@ -38,6 +44,7 @@ local S = {
     claim_wait = true,
     shared_local = nil,
     shared_driver = nil,
+    debug_logging = nil,
     input_valid = true,
     throttle = 0,
     brake = 0,
@@ -163,9 +170,18 @@ IDWY_GetLocalThrottle = function() return S.throttle end
 IDWY_GetLocalBrake = function() return S.brake end
 IDWY_GetLocalSteer = function() return S.steer end
 IDWY_GetInputValid = function() return S.input_valid end
-IDWY_GetInputAgeMs = function() return 10 end
-IDWY_GetHookCount = function() return 100 end
-IDWY_GetApplyCount = function() return 10 end
+IDWY_GetInputAgeMs = function()
+    AGE_CALLS = AGE_CALLS + 1
+    return 10
+end
+IDWY_GetHookCount = function()
+    HOOK_COUNT_CALLS = HOOK_COUNT_CALLS + 1
+    return 100
+end
+IDWY_GetApplyCount = function()
+    APPLY_COUNT_CALLS = APPLY_COUNT_CALLS + 1
+    return 10
+end
 IDWY_SetClaimWait = function(enabled)
     S.claim_wait = enabled == true
     return true
@@ -177,7 +193,11 @@ IDWY_SetSharedDriver = function(local_peer, driver_peer)
     return true
 end
 IDWY_IsHookInstalled = function() return true end
-IDWY_GetVersion = function() return '0.4.3' end
+IDWY_GetVersion = function() return '0.4.4' end
+IDWY_SetDebugLogging = function(enabled)
+    S.debug_logging = enabled
+    return true
+end
 
 registerForEvent = function(name, fn)
     EVENTS[name] = fn
@@ -382,7 +402,17 @@ end
 
 setup(SCENARIO)
 
-package.path = REPO .. '/src/cet/NightCoopIDriveWithYou/?.lua;' .. package.path
+local real_clock = os.clock
+os.clock = function()
+    CLOCK_CALLS = CLOCK_CALLS + 1
+    return real_clock()
+end
+
+package.path = MOD_ROOT .. '/?.lua;' .. package.path
+local C = require('config')
+assert(C.values.debug == nil, 'the unused debug config entry must be removed')
+assert(C.values.perf_log == false, 'perf_log must default off')
+C.values.perf_log = true
 package.loaded['init'] = nil
 local M = require('init')
 
@@ -657,4 +687,23 @@ assert(next(M.errors) == nil, 'no protected call may fail: ' ..
 assert(M.logged['sdk-error-EntityIsMine'] == nil, 'EntityIsMine must not fail')
 assert(M.logged['sdk-error-EntityLeader'] == nil, 'EntityLeader must not fail')
 
-io.stdout:write('smoke ' .. SCENARIO .. ': ok\n')
+local diag_calls = AGE_CALLS + HOOK_COUNT_CALLS + APPLY_COUNT_CALLS
+if EXPECT_DEBUG then
+    local joined = table.concat(OUTPUT, '\n')
+    assert(#OUTPUT > 0, 'debug.flag must enable diagnostic output')
+    assert(joined:find('[IDWY] v0.4.4 active', 1, true) ~= nil,
+        'debug output must include the startup line')
+    assert(joined:find('[IDWY] perf:', 1, true) ~= nil,
+        'debug.flag with perf_log must log timed sections')
+    assert(S.debug_logging == true, 'CET must enable plugin logging when debug.flag is present')
+    assert(diag_calls > 0, 'debug.flag must enable diagnostic native counters')
+    assert(CLOCK_CALLS > 0, 'debug.flag with perf_log must time sections')
+else
+    assert(#OUTPUT == 0, 'diagnostics must be silent by default: ' ..
+        table.concat(OUTPUT, '\n'))
+    assert(S.debug_logging == nil, 'plugin logging must stay off by default')
+    assert(diag_calls == 0, 'diagnostic natives must not be queried when debug is off')
+    assert(CLOCK_CALLS == 0, 'perf timing must not run when debug is off')
+end
+
+io.stdout:write('smoke ' .. SCENARIO .. (EXPECT_DEBUG and ' (debug)' or '') .. ': ok\n')

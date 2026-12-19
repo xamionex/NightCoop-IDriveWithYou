@@ -16,6 +16,10 @@ fi
 "${LUA_BIN}" "${ROOT}/tests/test_protocol.lua"
 "${LUA_BIN}" "${ROOT}/tests/test_priority.lua"
 
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+mkdir -p "${TMP}/empty" "${TMP}/script-flag" "${TMP}/cwd-flag" "${TMP}/mod"
+
 for scenario in \
   host_authority \
   guest_follower_hostcar \
@@ -31,5 +35,18 @@ for scenario in \
   claim_shutdown_restore \
   host_authority_guestcar
 do
-  "${LUA_BIN}" "${ROOT}/tests/smoke_init.lua" "${scenario}"
+  (cd "${TMP}/empty" && "${LUA_BIN}" "${ROOT}/tests/smoke_init.lua" "${scenario}")
 done
+
+for name in init.lua protocol.lua priority.lua config.lua; do
+  cp "${ROOT}/src/cet/NightCoopIDriveWithYou/${name}" "${TMP}/mod/${name}"
+done
+
+: > "${TMP}/mod/debug.flag"
+(cd "${TMP}/script-flag" && IDWY_MOD_ROOT="${TMP}/mod" \
+  "${LUA_BIN}" "${ROOT}/tests/smoke_init.lua" host_authority debug_on)
+
+rm "${TMP}/mod/debug.flag"
+: > "${TMP}/cwd-flag/debug.flag"
+(cd "${TMP}/cwd-flag" && IDWY_MOD_ROOT="${TMP}/mod" \
+  "${LUA_BIN}" "${ROOT}/tests/smoke_init.lua" host_authority debug_on)

@@ -8,7 +8,7 @@
 
 namespace idwy::log
 {
-    inline std::atomic<bool> g_debugEnabled{true};
+    inline std::atomic<bool> g_debugEnabled{false};
 
     inline void SetDebugEnabled(bool enabled)
     {
@@ -48,6 +48,11 @@ namespace idwy::log
 
     inline void Info(const char* message)
     {
+        if (!DebugEnabled())
+        {
+            return;
+        }
+
         auto& ctx = Ctx();
         if (ctx.sdk && ctx.sdk->logger)
         {
@@ -57,6 +62,11 @@ namespace idwy::log
 
     inline void Warn(const char* message)
     {
+        if (!DebugEnabled())
+        {
+            return;
+        }
+
         auto& ctx = Ctx();
         if (ctx.sdk && ctx.sdk->logger)
         {
@@ -66,6 +76,11 @@ namespace idwy::log
 
     inline void Error(const char* message)
     {
+        if (!DebugEnabled())
+        {
+            return;
+        }
+
         auto& ctx = Ctx();
         if (ctx.sdk && ctx.sdk->logger)
         {
@@ -89,6 +104,11 @@ namespace idwy::log
 
     inline void InfoF(const char* format, ...)
     {
+        if (!DebugEnabled())
+        {
+            return;
+        }
+
         auto& ctx = Ctx();
         if (!ctx.sdk || !ctx.sdk->logger)
         {
@@ -103,6 +123,11 @@ namespace idwy::log
 
     inline void WarnF(const char* format, ...)
     {
+        if (!DebugEnabled())
+        {
+            return;
+        }
+
         auto& ctx = Ctx();
         if (!ctx.sdk || !ctx.sdk->logger)
         {
@@ -117,6 +142,11 @@ namespace idwy::log
 
     inline void ErrorF(const char* format, ...)
     {
+        if (!DebugEnabled())
+        {
+            return;
+        }
+
         auto& ctx = Ctx();
         if (!ctx.sdk || !ctx.sdk->logger)
         {

@@ -4,7 +4,7 @@ local C = require('config')
 
 local ID = 'eulaliaworks.idrivewithyou'
 local MOD_NAME = 'NightCoop Driver Seat Share'
-local MOD_VERSION = '0.4.3'
+local MOD_VERSION = '0.4.4'
 local PROTOCOL = P.PROTOCOL
 local FLAGS = 1 + 256 + 512 -- NeededByAll | UsesChannels | UsesSharedState
 
@@ -38,7 +38,34 @@ local PLUGIN_NATIVES = {
     IDWY_SetSharedDriver = IDWY_SetSharedDriver,
     IDWY_IsHookInstalled = IDWY_IsHookInstalled,
     IDWY_GetVersion = IDWY_GetVersion,
+    IDWY_SetDebugLogging = IDWY_SetDebugLogging,
 }
+
+local function debugEnabled()
+    if type(io) ~= 'table' or type(io.open) ~= 'function' then
+        return false
+    end
+    local source = ''
+    if debug and debug.getinfo then
+        local info = debug.getinfo(1, 'S')
+        source = info and info.source or ''
+    end
+    if source:sub(1, 1) == '@' then
+        source = source:sub(2)
+    end
+    local scriptDir = source:match('^(.*[\\/])') or ''
+    for _, path in ipairs({ scriptDir .. 'debug.flag', 'debug.flag' }) do
+        local flag = io.open(path, 'r')
+        if flag then
+            flag:close()
+            return true
+        end
+    end
+    return false
+end
+
+-- An empty debug.flag next to this file restores diagnostic logging.
+local DEBUG = debugEnabled()
 
 local M = {
     wall_start = os.time(),
@@ -124,11 +151,14 @@ local M = {
 }
 
 local function log(message)
+    if not DEBUG then
+        return
+    end
     print('[IDWY] ' .. tostring(message))
 end
 
 local function log_once(key, message)
-    if M.logged[key] then
+    if not DEBUG or M.logged[key] then
         return
     end
     M.logged[key] = true
@@ -137,7 +167,7 @@ end
 
 local function protect(key, fn)
     local ok, err = pcall(fn)
-    if not ok then
+    if not ok and DEBUG then
         local text = tostring(err)
         if M.errors[key] ~= text then
             M.errors[key] = text
@@ -167,7 +197,9 @@ local function sdk_call(key, fn, ...)
     end
     local ok, result = pcall(fn, ...)
     if not ok then
-        log_once('sdk-error-' .. key, 'SDK call failed: ' .. key .. ': ' .. tostring(result))
+        if DEBUG then
+            log_once('sdk-error-' .. key, 'SDK call failed: ' .. key .. ': ' .. tostring(result))
+        end
         return nil
     end
     return result
@@ -242,13 +274,17 @@ end
 local function plugin_call(name, ...)
     local fn = resolve_plugin_native(name)
     if fn == nil then
-        log_once('native-missing-' .. name, 'native not resolved: ' .. name)
+        if DEBUG then
+            log_once('native-missing-' .. name, 'native not resolved: ' .. name)
+        end
         return nil
     end
 
     local ok, result = pcall(fn, ...)
     if not ok then
-        log_once('native-error-' .. name, 'native call failed: ' .. name .. ': ' .. tostring(result))
+        if DEBUG then
+            log_once('native-error-' .. name, 'native call failed: ' .. name .. ': ' .. tostring(result))
+        end
         return nil
     end
     return result
@@ -718,7 +754,8 @@ local function share_target_for_local(max_radius)
 end
 
 local function refresh_share_hint()
-    local t0 = C.values.perf_log and os.clock() or nil
+    local perf = DEBUG and C.values.perf_log == true
+    local t0 = perf and os.clock() or nil
     local peer, vehicle, hash = share_target_for_local(FORCE_MOUNT_RADIUS)
     if vehicle == nil and M.hint_target_hash ~= 0 then
         peer, vehicle, hash = share_target_for_local(FORCE_MOUNT_CLEAR_RADIUS)
@@ -740,7 +777,7 @@ local function refresh_share_hint()
 
     local key = share_bind_key()
     local bind_state = key or 'unbound'
-    if M.hint_target_hash ~= hash then
+    if DEBUG and M.hint_target_hash ~= hash then
         log('share target: peer=' .. tostring(peer)
             .. ' veh=0x' .. string.format('%08x', hash))
     end
@@ -768,7 +805,9 @@ end
 local function force_mount_from_input()
     local peer = share_target_for_local()
     if peer == nil then
-        log_once('share-input-outside', 'share input ignored: no ready shared driver seat')
+        if DEBUG then
+            log_once('share-input-outside', 'share input ignored: no ready shared driver seat')
+        end
         return
     end
     if M.elapsed < M.last_force_mount then
@@ -792,7 +831,9 @@ local function force_mount_from_input()
         end
     end
     if type(fn) ~= 'function' then
-        log_once('share-input-missing', 'share input: Game.IDWY_ForceDriverMountPeer is not available')
+        if DEBUG then
+            log_once('share-input-missing', 'share input: Game.IDWY_ForceDriverMountPeer is not available')
+        end
         return
     end
 
@@ -803,9 +844,11 @@ local function force_mount_from_input()
         ok_call, result = pcall(fn, target)
     end
     if ok_call then
-        log('share input: direct mount requested peer=' .. tostring(peer)
-            .. ' (' .. tostring(result) .. ')')
-    else
+        if DEBUG then
+            log('share input: direct mount requested peer=' .. tostring(peer)
+                .. ' (' .. tostring(result) .. ')')
+        end
+    elseif DEBUG then
         log_once('share-input-error', 'share input failed: ' .. tostring(result))
     end
 end
@@ -817,8 +860,10 @@ local function toggle_priority_notifications()
     end
     show_message('Priority notifications: '
         .. (M.priority_notifications_enabled and 'ON' or 'OFF'))
-    log('priority notifications '
-        .. (M.priority_notifications_enabled and 'on' or 'off'))
+    if DEBUG then
+        log('priority notifications '
+            .. (M.priority_notifications_enabled and 'on' or 'off'))
+    end
 end
 
 -- CET requires inputs at root level, outside any event. Use registerInput, not
@@ -835,14 +880,16 @@ if type(registerInput) == 'function' then
             protect('priority notifications toggle', toggle_priority_notifications)
         end
     end)
-    local bound_key = share_bind_key()
-    if bound_key ~= nil then
-        log('share input bound to ' .. bound_key)
-    else
-        log('share input registered: bind it in CET Bindings > Inputs (F recommended)')
+    if DEBUG then
+        local bound_key = share_bind_key()
+        if bound_key ~= nil then
+            log('share input bound to ' .. bound_key)
+        else
+            log('share input registered: bind it in CET Bindings > Inputs (F recommended)')
+        end
+        log('priority notification toggle input registered: bind it in CET Bindings > Inputs')
     end
-    log('priority notification toggle input registered: bind it in CET Bindings > Inputs')
-else
+elseif DEBUG then
     log('CET registerInput is unavailable; the share input is disabled')
 end
 
@@ -881,10 +928,14 @@ local function publish_share_state(share_on)
     if result ~= nil and tonumber(result) >= 0 then
         M.sdk_share_state = share_on
         M.sdk_share_last_try = 0
-        log('SDK share state ' .. (share_on and 'on' or 'off'))
+        if DEBUG then
+            log('SDK share state ' .. (share_on and 'on' or 'off'))
+        end
     else
         M.sdk_share_last_try = M.elapsed + 1.0
-        log_once('share-state-error', 'SDK share state write failed: ' .. tostring(result))
+        if DEBUG then
+            log_once('share-state-error', 'SDK share state write failed: ' .. tostring(result))
+        end
     end
 end
 
@@ -905,7 +956,7 @@ local function update_offer(active)
     M.next_offer = M.elapsed + (1.0 / (C.values.offer_hz or 2.0))
     local result = send(0, P.CH_SHARE, P.encode_offer(active), true)
     if result >= 0 then
-        if M.offer_active ~= active then
+        if DEBUG and M.offer_active ~= active then
             log('seat offer ' .. (active and 'on' or 'off'))
         end
         M.offer_active = active
@@ -960,7 +1011,9 @@ local function refresh_role()
     local authority = false
     local leader_peer = nil
     if ownership == nil then
-        log_once('ownership-unknown', 'EntityIsMine is unavailable; using the host/guest fallback')
+        if DEBUG then
+            log_once('ownership-unknown', 'EntityIsMine is unavailable; using the host/guest fallback')
+        end
         if M.is_host then
             authority = true
             leader_peer = M.local_peer
@@ -1076,11 +1129,14 @@ local function check_plugin_native()
     local plugin_version = plugin_call('IDWY_GetVersion')
     if plugin_version ~= nil then
         M.plugin_seen = true
-        log('plugin native ready: ' .. tostring(plugin_version))
+        if DEBUG then
+            log('plugin native ready: ' .. tostring(plugin_version))
+            plugin_call('IDWY_SetDebugLogging', true)
+        end
         return true
     end
 
-    if not M.plugin_missing_logged and M.elapsed >= 5.0 then
+    if DEBUG and not M.plugin_missing_logged and M.elapsed >= 5.0 then
         M.plugin_missing_logged = true
         log('plugin native functions are not visible to CET yet')
     end
@@ -1104,7 +1160,9 @@ local function set_claim_wait(desired, reason)
     if current ~= desired then
         local result = plugin_call('IDWY_SetClaimWait', desired)
         if result ~= true then
-            log_once('lead-claim-failed', 'active-driver lead: IDWY_SetClaimWait failed')
+            if DEBUG then
+                log_once('lead-claim-failed', 'active-driver lead: IDWY_SetClaimWait failed')
+            end
             return false
         end
     end
@@ -1112,8 +1170,10 @@ local function set_claim_wait(desired, reason)
     M.claim_wait_state = desired
     if desired == false then
         M.claim_wait_changed = true
-        log('active-driver lead: NightCoop wheel claim armed (' .. tostring(reason) .. ')')
-    else
+        if DEBUG then
+            log('active-driver lead: NightCoop wheel claim armed (' .. tostring(reason) .. ')')
+        end
+    elseif DEBUG then
         log('active-driver lead: NightCoop wheel claim released (' .. tostring(reason) .. ')')
     end
     return true
@@ -1168,7 +1228,9 @@ local function update_active_driver_lead()
                 driving = true
                 reason = 'local leader'
             else
-                reason = 'controller moved to ' .. tostring(M.controller)
+                if DEBUG then
+                    reason = 'controller moved to ' .. tostring(M.controller)
+                end
             end
         elseif M.sharing
             and M.leader_share_on
@@ -1197,7 +1259,7 @@ local function update_active_driver_lead()
     if driving then
         if M.lead_armed then
             M.lead_arm_since = nil
-            if not M.local_is_authority and M.lead_arm_at > 0
+            if DEBUG and not M.local_is_authority and M.lead_arm_at > 0
                 and not M.lead_pending_logged
                 and (M.elapsed - M.lead_arm_at) > 2.0 then
                 M.lead_pending_logged = true
@@ -1255,23 +1317,27 @@ local function ensure_registered()
         FLAGS
     )
     if not ok then
-        log_once('register-error', 'register failed: ' .. tostring(result))
+        if DEBUG then
+            log_once('register-error', 'register failed: ' .. tostring(result))
+        end
         return false
     end
 
     M.registered = result == true
     if M.registered then
-        log('registered with NightCoop SDK v' .. tostring(version))
-        local actions = call(NightCoopSdk.Actions)
-        if actions ~= nil then
-            local names = {}
-            for _, action in ipairs(actions) do
-                names[#names + 1] = tostring(action)
+        if DEBUG then
+            log('registered with NightCoop SDK v' .. tostring(version))
+            local actions = call(NightCoopSdk.Actions)
+            if actions ~= nil then
+                local names = {}
+                for _, action in ipairs(actions) do
+                    names[#names + 1] = tostring(action)
+                end
+                log('NightCoop actions: ' .. table.concat(names, ', '))
             end
-            log('NightCoop actions: ' .. table.concat(names, ', '))
         end
         check_plugin_native()
-    else
+    elseif DEBUG then
         log_once('register-refused', 'NightCoop refused the mod registration')
     end
     return M.registered
@@ -1303,8 +1369,10 @@ local function sync_shared_driver_state()
     if result == true then
         M.shared_local_sent = lp
         M.shared_driver_sent = driver
-        log('handover target: local=' .. tostring(lp) .. ' driver=' .. tostring(driver))
-    else
+        if DEBUG then
+            log('handover target: local=' .. tostring(lp) .. ' driver=' .. tostring(driver))
+        end
+    elseif DEBUG then
         log_once('handover-hook-missing', 'handover hook is unavailable; using the remote-input path')
     end
 end
@@ -1313,7 +1381,9 @@ local function update_session()
     local in_session = call(NightCoopSdk.InSession) == true
     if in_session ~= M.session then
         reset_session(in_session)
-        log(in_session and 'session started' or 'session ended')
+        if DEBUG then
+            log(in_session and 'session started' or 'session ended')
+        end
     end
     if not in_session then
         return false
@@ -1344,7 +1414,9 @@ local function send_enter()
     local result = send(leader, P.CH_CONTROL, P.encode_enter(entry_ms), true)
     if result >= 0 then
         M.sharing = true
-        log('reported shared driver seat entry to peer ' .. tostring(leader))
+        if DEBUG then
+            log('reported shared driver seat entry to peer ' .. tostring(leader))
+        end
     end
 end
 
@@ -1357,7 +1429,9 @@ local function send_leave()
     send(leader, P.CH_CONTROL, P.encode_leave(), true)
     M.sharing = false
     M.follower_sequence = 0
-    log('reported shared driver seat exit to peer ' .. tostring(leader))
+    if DEBUG then
+        log('reported shared driver seat exit to peer ' .. tostring(leader))
+    end
 end
 
 local function refresh_local_vehicle()
@@ -1384,9 +1458,11 @@ local function refresh_local_vehicle()
             M.local_seat = mounted_seat(vehicle, player)
             note_driver_seat(M.local_seat)
             local set_ok = plugin_call('IDWY_SetLocalVehicle', vehicle)
-            log('local vehicle 0x' .. string.format('%08x', hash)
-                .. ' seat=' .. tostring(M.local_seat)
-                .. ' plugin=' .. tostring(set_ok))
+            if DEBUG then
+                log('local vehicle 0x' .. string.format('%08x', hash)
+                    .. ' seat=' .. tostring(M.local_seat)
+                    .. ' plugin=' .. tostring(set_ok))
+            end
         elseif hash == M.local_vehicle_hash and hash ~= 0 then
             M.local_vehicle = vehicle
             local seat = mounted_seat(vehicle, player)
@@ -1430,7 +1506,9 @@ local function refresh_local_vehicle()
         end
         plugin_call('IDWY_ClearLocalVehicle')
         plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
-        log('local vehicle cleared')
+        if DEBUG then
+            log('local vehicle cleared')
+        end
     end
 end
 
@@ -1465,8 +1543,10 @@ local function handle_input(peer, data)
         return
     end
     if not peer_in_local_vehicle(peer) then
-        log_once('input-rejected-' .. tostring(peer),
-                 'input from peer ' .. tostring(peer) .. ' rejected: not in the shared vehicle')
+        if DEBUG then
+            log_once('input-rejected-' .. tostring(peer),
+                     'input from peer ' .. tostring(peer) .. ' rejected: not in the shared vehicle')
+        end
         return
     end
 
@@ -1486,15 +1566,19 @@ local function handle_input(peer, data)
         at = M.elapsed,
     }
 
-    log_once('input-first-' .. tostring(peer),
-             'input from peer ' .. tostring(peer) .. ' accepted; seq=' .. tostring(packet.seq)
-             .. ' throttle=' .. string.format('%.2f', packet.throttle)
-             .. ' brake=' .. string.format('%.2f', packet.brake)
-             .. ' steer=' .. string.format('%.2f', packet.steer))
+    if DEBUG then
+        log_once('input-first-' .. tostring(peer),
+                 'input from peer ' .. tostring(peer) .. ' accepted; seq=' .. tostring(packet.seq)
+                 .. ' throttle=' .. string.format('%.2f', packet.throttle)
+                 .. ' brake=' .. string.format('%.2f', packet.brake)
+                 .. ' steer=' .. string.format('%.2f', packet.steer))
+    end
 
     if not Prio.contains(M.order, peer) then
         Prio.add(M.order, peer)
-        log('peer ' .. tostring(peer) .. ' added to driver order by input')
+        if DEBUG then
+            log('peer ' .. tostring(peer) .. ' added to driver order by input')
+        end
     end
 end
 
@@ -1530,11 +1614,11 @@ local function handle_control(peer, data)
         if entry_ms ~= nil then
             if peer ~= M.local_peer and peer_in_local_vehicle(peer) then
                 M.entry_ms[peer] = entry_ms
-                if Prio.add(M.order, peer) then
+                if Prio.add(M.order, peer) and DEBUG then
                     log('peer ' .. tostring(peer) .. ' entered the driver order')
                 end
                 Prio.sort_by_entry(M.order, M.entry_ms)
-            else
+            elseif DEBUG then
                 log_once('enter-rejected-' .. tostring(peer),
                          'entry from peer ' .. tostring(peer) .. ' rejected: not in the shared vehicle')
             end
@@ -1543,7 +1627,9 @@ local function handle_control(peer, data)
                 M.entry_ms[peer] = nil
                 M.inputs[peer] = nil
                 M.last_input_sequence[peer] = nil
-                log('peer ' .. tostring(peer) .. ' left the driver order')
+                if DEBUG then
+                    log('peer ' .. tostring(peer) .. ' left the driver order')
+                end
             end
         end
         return
@@ -1597,10 +1683,14 @@ local function handle_control(peer, data)
         return
     end
 
-    local first_state = M.leader_control_rev < 0
-    local state_changed = M.leader_share_on ~= state.share_on
-        or M.leader_controller ~= state.controller
-        or M.first_peer ~= state.order[1]
+    local first_state = false
+    local state_changed = false
+    if DEBUG then
+        first_state = M.leader_control_rev < 0
+        state_changed = M.leader_share_on ~= state.share_on
+            or M.leader_controller ~= state.controller
+            or M.first_peer ~= state.order[1]
+    end
 
     M.leader_control_rev = state.rev
     M.leader_control_at = M.elapsed
@@ -1613,7 +1703,7 @@ local function handle_control(peer, data)
         M.seat_driver_peer = state.controller
     end
 
-    if first_state or state_changed then
+    if DEBUG and (first_state or state_changed) then
         log('authority control: share=' .. tostring(state.share_on)
             .. ' controller=' .. tostring(state.controller)
             .. ' first=' .. tostring(state.order[1])
@@ -1652,12 +1742,12 @@ local function receive()
                     elseif channel == P.CH_SHARE and M.is_host then
                         local offer = P.decode_offer(data)
                         if offer == true then
-                            if M.offers[peer] == nil then
+                            if DEBUG and M.offers[peer] == nil then
                                 log('peer ' .. tostring(peer) .. ' offers its driver seat')
                             end
                             M.offers[peer] = M.elapsed
                         elseif offer == false then
-                            if M.offers[peer] ~= nil then
+                            if DEBUG and M.offers[peer] ~= nil then
                                 log('peer ' .. tostring(peer) .. ' withdrew its driver seat offer')
                             end
                             M.offers[peer] = nil
@@ -1759,7 +1849,7 @@ local function authority_tick()
         end
     end
 
-    if share_on and M.local_ownership ~= nil and M.local_ownership ~= 1 then
+    if DEBUG and share_on and M.local_ownership ~= nil and M.local_ownership ~= 1 then
         log_once('authority-remote-vehicle',
                  'authority is driving a partner vehicle; the first entrant keeps priority')
     end
@@ -1790,7 +1880,9 @@ local function authority_tick()
         M.controller = nil
         M.seat_driver_peer = nil
         M.first_hold_until = 0
-        log('authority vehicle changed; driver order reset')
+        if DEBUG then
+            log('authority vehicle changed; driver order reset')
+        end
     end
 
     local previous_first = M.first_peer
@@ -1807,7 +1899,6 @@ local function authority_tick()
     end
 
     local raw = read_plugin_input()
-    local input_age = tonumber(plugin_call('IDWY_GetInputAgeMs')) or -1
 
     local inputs = {}
     for peer, input in pairs(M.inputs) do
@@ -1845,14 +1936,17 @@ local function authority_tick()
             M.controller = nil
         else
             plugin_call('IDWY_SetRemoteInput', input.throttle, input.brake, input.steer, true)
-            log_once('remote-apply', 'authority is applying remote input')
+            if DEBUG then
+                log_once('remote-apply', 'authority is applying remote input')
+            end
         end
     else
         plugin_call('IDWY_SetRemoteInput', 0, 0, 0, false)
     end
 
-    if M.elapsed >= M.next_authority_debug then
+    if DEBUG and M.elapsed >= M.next_authority_debug then
         M.next_authority_debug = M.elapsed + 1.0
+        local input_age = tonumber(plugin_call('IDWY_GetInputAgeMs')) or -1
         local hook_count = tonumber(plugin_call('IDWY_GetHookCount')) or -1
         local apply_count = tonumber(plugin_call('IDWY_GetApplyCount')) or -1
         log('authority gate: role=authority'
@@ -1896,10 +1990,6 @@ local function follower_tick()
     local leader_peer = M.leader_peer
     local leader_state_fresh = M.leader_control_at >= 0
         and (M.elapsed - M.leader_control_at) <= 3.0
-    local leader_age = -1
-    if M.leader_control_at >= 0 then
-        leader_age = M.elapsed - M.leader_control_at
-    end
 
     local leader_ref_match = false
     if is_defined(vehicle) and leader_peer ~= nil then
@@ -1920,8 +2010,12 @@ local function follower_tick()
         and M.session
         and leader_ref_match
 
-    if at_wheel and M.elapsed >= M.next_follower_debug then
+    if DEBUG and at_wheel and M.elapsed >= M.next_follower_debug then
         M.next_follower_debug = M.elapsed + 1.0
+        local leader_age = -1
+        if M.leader_control_at >= 0 then
+            leader_age = M.elapsed - M.leader_control_at
+        end
         local input_age = tonumber(plugin_call('IDWY_GetInputAgeMs')) or -1
         local hook_count = tonumber(plugin_call('IDWY_GetHookCount')) or -1
         local apply_count = tonumber(plugin_call('IDWY_GetApplyCount')) or -1
@@ -1973,8 +2067,10 @@ local function follower_tick()
     local payload = P.encode_input(M.follower_sequence, raw.throttle, raw.brake, raw.steer)
     local result = send(leader_peer, P.CH_INPUT, payload, false)
     if result < 0 then
-        log_once('input-send-failed-' .. tostring(leader_peer), 'follower input send failed')
-    else
+        if DEBUG then
+            log_once('input-send-failed-' .. tostring(leader_peer), 'follower input send failed')
+        end
+    elseif DEBUG then
         log_once('follower-input-sent', 'follower is sending shared driver input')
     end
 end
@@ -2026,9 +2122,11 @@ local function on_mount(puppet, event)
         M.local_seat = seat
         note_driver_seat(seat)
         local set_ok = plugin_call('IDWY_SetLocalVehicle', vehicle)
-        log('mount vehicle 0x' .. string.format('%08x', M.local_vehicle_hash)
-            .. ' seat=' .. tostring(seat)
-            .. ' plugin=' .. tostring(set_ok))
+        if DEBUG then
+            log('mount vehicle 0x' .. string.format('%08x', M.local_vehicle_hash)
+                .. ' seat=' .. tostring(seat)
+                .. ' plugin=' .. tostring(set_ok))
+        end
     end
 
     if seat == nil or string.find(seat, DRIVER_SEAT, 1, true) == nil then
@@ -2088,11 +2186,13 @@ registerForEvent('onInit', function()
                 on_unmount(self, event)
             end)
         end)
-    else
+    elseif DEBUG then
         log('CET Observe is unavailable; mount tracking falls back to onUpdate')
     end
 
-    log('v' .. MOD_VERSION .. ' active; waiting for NightCoop SDK')
+    if DEBUG then
+        log('v' .. MOD_VERSION .. ' active; waiting for NightCoop SDK')
+    end
 end)
 
 registerForEvent('onUpdate', function(delta)
@@ -2101,7 +2201,7 @@ registerForEvent('onUpdate', function(delta)
         os.difftime(os.time(), M.wall_start)
     )
 
-    local perf = C.values.perf_log == true
+    local perf = DEBUG and C.values.perf_log == true
     local frame_start = perf and os.clock() or nil
 
     if not ensure_registered() then

@@ -30,8 +30,9 @@ C.values = {
     -- the diagnostic priority-notification input.
     priority_notifications = true,
 
-    -- Diagnostic: time the CET update sections and log once per second.
-    perf_log = true,
+    -- Diagnostic: only active when debug.flag is present. Time the CET
+    -- update sections and log once per second.
+    perf_log = false,
 
     -- Active-driver lead: when a non-owner is the active shared driver, clear
     -- NightCoop's claim_wait_driver flag so that player's game takes the wheel
@@ -55,8 +56,6 @@ C.values = {
     -- Reserved for the body visibility pass. NightCoop's one-player-per-seat
     -- behaviour is used first.
     hide_non_driver = true,
-
-    debug = true,
 }
 
 function C.get(key)

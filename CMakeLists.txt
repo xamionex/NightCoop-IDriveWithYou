@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
   NightCoopIDriveWithYou
-  VERSION 0.4.3
+  VERSION 0.4.4
   DESCRIPTION "NightCoop shared driver seat and remote driving bridge"
   LANGUAGES CXX
 )

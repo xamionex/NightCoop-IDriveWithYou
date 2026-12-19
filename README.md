@@ -1,6 +1,6 @@
 # EulaliaWorks NightCoop-IDriveWithYou
 
-Status: **v0.4.3, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge is pending live testing.**
+Status: **v0.4.4, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5 bind hint and 0.4.0 first-in priority are live tested; 0.4.2 was local tested and showed NightCoop refusing the handover; the 0.4.3 handover bridge and 0.4.4 opt-in diagnostics are pending live testing.**
 
 0.3.4 fixed the 0.3.3 `EntityIsMine` call: NightCoop's native takes an `EntityID`, not a vehicle object, so the old call returned `nil` and kept the follower gate closed. It also made the seat share direction-neutral: a guest can enter the host's occupied driver seat, and the host can enter a guest's occupied driver seat. The vehicle's owner keeps driving priority; the other player takes over when the owner is idle. NightCoop's current vehicle leader is the simulation authority, and the follower forwards input to it. Live co-op on 2026-12-14 passed in both directions.
 
@@ -15,6 +15,8 @@ Status: **v0.4.3, compiled and statically checked. The 0.3.4 seat sharing, 0.3.5
 0.4.2 makes the active-driver lead automatic. When the non-owner is the selected shared-seat controller, the addon clears NightCoop's `claim_wait_driver` data flag; if NightCoop hands over the wheel, that player's game simulates the car locally, so steering, collisions and vehicle audio are local and the other client follows a mirror. The flag is restored when control moves to another player, the local player stops driving or the shared seat ends. Bindable inputs are now only “Share the driver seat” and “Toggle priority notifications (diagnostic)”. The gate logs include raw throttle/brake/steer values and the claim state. New config: `active_driver_lead = true` and `lead_delay = 0.20`; `claim_wait` is removed.
 
 0.4.3 adds the NightCoop handover bridge in the RED4ext plugin. Local 0.4.2 tests showed the guest taking the wheel and the host refusing it (`peer 1 took the wheel of the mirror, but our player drives — refused`), so the partner reverted to a mirror. The plugin now validates and hooks the NightCoop 0.2.2 refusal path at RVA `0x5ea608` to accept the active shared driver's handover, and the mirror take path at RVA `0x5b7930` to stop the old owner automatically retaking the wheel while the partner remains the active controller. CET publishes the active shared driver through `IDWY_SetSharedDriver`. The bridge is symmetric, only applies while our shared driver seat is active, validates instruction bytes before attaching, and falls back to the remote-input path if the NightCoop build does not match. No NightCoop DLL file is replaced.
+
+0.4.4 makes diagnostic logging silent by default and opt-in. Create an empty `debug.flag` next to `init.lua` and restart or reload the mod to enable `[IDWY]` console diagnostics and the RED4ext plugin log. Without the flag, diagnostics are skipped entirely: no CET console output, no plugin log lines and no `[IDWY][reds]` output. `perf_log` now defaults to `false` and requires both `debug.flag` and `perf_log = true`; the unused `debug` config entry is removed. Wire protocol, registration identifiers and driving behavior are unchanged.
 
 This project lets NightCoop players share an occupied driver seat in either direction and share driving control with an explicit priority order. It is built for the same setup as the Equipment-EX bridge: Cyberpunk 2077 2.5 and NightCoop 0.2.2-beta.
 
@@ -54,6 +56,12 @@ r6/scripts/NightCoopIDriveWithYou/NightCoopIDriveWithYouShare.reds
 
 If the Equipment-EX bridge is installed, keep it installed. This spike does not patch the NightCoop DLL, so no DLL replacement is needed.
 
+## Diagnostics
+
+Diagnostics are off by default and emit nothing. To opt in, create an empty file named `debug.flag` next to `init.lua` in `bin/x64/plugins/cyber_engine_tweaks/mods/NightCoopIDriveWithYou/` (or in the game working directory as a fallback) and restart the game or reload the mod. The flag is read when `init.lua` loads. CET then prints `[IDWY]` diagnostics and calls `IDWY_SetDebugLogging(true)` when it finds the plugin, enabling the plugin log.
+
+Set `perf_log = true` in `config.lua` for per-second section timings. It defaults to `false` and only runs when `debug.flag` is present. Do not ship or commit `debug.flag`.
+
 ## Build
 
 The plugin is built separately from the package. Compilation is intentionally not required for reading the source.
@@ -78,15 +86,15 @@ Then package:
 python3 build_mod_package.py --plugin-dll build-mingw/bin/NightCoopIDriveWithYou.dll
 ```
 
-Build result on 2026-12-15:
+Build result on 2026-12-19:
 
 - MinGW-w64 GCC 16.2.0, C++23, static RED4ext SDK and static runtime libraries.
-- Plugin DLL: `14049438` bytes, SHA256 `3140B21DA4944BC7EAAA9E5608A072A763063341D713F7C9CD3BA5FCED863B5B`.
-- Runtime package: `dist/NightCoop-IDriveWithYou-v0.4.3.zip`
-- Source bundle: `NightCoop-IDriveWithYou-Source-v0.4.3.zip`
+- Plugin DLL: `14049950` bytes, SHA256 `E1E47616D6ED6CCD34875797307BB376900B4B625CE971A2AFCACF90C83B1929`.
+- Runtime package: `dist/NightCoop-IDriveWithYou-v0.4.4.zip`
+- Source bundle: `NightCoop-IDriveWithYou-Source-v0.4.4.zip`
 - The build scripts print the final package and source bundle SHA256 values; the release hashes are also recorded outside the package.
 - Lua protocol and priority tests pass under Lua 5.1, Lua 5.4, Lua 5.5 and LuaJIT.
-- Mocked CET smoke tests cover host/guest authority, follower forwarding, first-entrant priority, both entry targets, the priority toggle, automatic active-driver claim and shutdown restore under the same interpreters.
+- Mocked CET smoke tests cover host/guest authority, follower forwarding, first-entrant priority, both entry targets, the priority toggle, automatic active-driver claim and shutdown restore under the same interpreters. They also assert silent default diagnostics, zero perf timing and zero diagnostic counter queries when off, and debug-on detection from `debug.flag` next to `init.lua` and from the working directory.
 - The redscript file compiles with the game's `engine/tools/scc.exe` against `final.redscripts` and the NightCoop SDK declarations; the game recompiles it on launch.
 - Plugin exports `Main`, `Query` and `Supports`. It does not depend on `libwinpthread-1.dll`, `libstdc++-6.dll` or `libgcc_s_seh-1.dll`.
 
@@ -111,7 +119,7 @@ See `VALIDATION.md` for the full matrix.
 
 ## Known limitations
 
-- The 0.2.0/0.2.1 guest crash was caused by the redscript interaction wrapper calling NightCoop's game-thread SDK from an interaction worker thread. 0.3.5 has no interaction wrapper.
+- The 0.2.0/0.2.1 guest crash was caused by the redscript interaction wrapper calling NightCoop's game-thread SDK from an interaction worker thread. 0.4.4 has no interaction wrapper.
 - The vanilla driver-door prompt is built by the game. When a partner is already seated, NightCoop refuses the vanilla mount request: “our player is not let into seat_front_left … where the body of peer 0 is”. The CET input bypasses that refused choice and calls the direct mount.
 - Register the CET input `idwy_share_driver_seat` (“Share the driver seat”) at CET → Bindings → **Inputs**, and bind it once (F recommended). It is registered at root level; it will not appear if the registration is inside `onInit`. The in-game hint reads the current bind through CET `GetBind`; if unbound, it asks for a bind. CET has no default-binding API.
 - The input only fires on the driver’s side of the partner vehicle and within 3.5 m; the passenger side is excluded. A rear-left door is not distinguished from the driver door yet.
@@ -123,8 +131,8 @@ See `VALIDATION.md` for the full matrix.
 - Other mods that rewrite the same vehicle input fields can conflict. Test load order or disable the overlapping feature.
 - Bikes are supported on paper but the one-seat camera and lean behavior need live testing.
 - The plugin pins game 2.5 input offsets and the RED4ext hook hash. A game update needs a new port.
-- Protocol 4 requires the same 0.4.3 build on every player. NightCoop's `NeededByAll` flag refuses a mixed version.
-- The handover bridge is automatic and symmetric for the active shared driver. Its NightCoop 0.2.2 RVAs are validated at load; a different NightCoop build disables the bridge and keeps the remote-input follower path. Host takeover hands control back through the controller change and the same bridge; if NightCoop does not reclaim within its handover pause, the logs show the pending handover.
+- Protocol 4 requires the same 0.4.4 build on every player. NightCoop's `NeededByAll` flag refuses a mixed version.
+- The handover bridge is automatic and symmetric for the active shared driver. Its NightCoop 0.2.2 RVAs are validated at load; a different NightCoop build disables the bridge and keeps the remote-input follower path. Host takeover hands control back through the controller change and the same bridge; if NightCoop does not reclaim within its handover pause, the opt-in logs show the pending handover.
 
 ## Source layout
 

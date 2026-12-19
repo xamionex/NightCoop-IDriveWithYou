@@ -246,8 +246,25 @@ The target is symmetric: when the host gives input, the guest publishes the
 host as the active driver, the host mirror retake is released, the guest hook
 accepts the host handover, and the host becomes the local authority again. The
 hooks are only active for our shared driver seat; a NightCoop build whose bytes
-do not match disables the bridge and logs it once, keeping the old remote-input
-path. No NightCoop DLL file is replaced.
+do not match disables the bridge and logs it once when diagnostics are enabled,
+keeping the old remote-input path. No NightCoop DLL file is replaced.
+
+## Diagnostics
+
+Diagnostics are silent by default. With no `debug.flag`, the CET addon prints no
+`[IDWY]` console lines, the RED4ext plugin writes no log lines and the redscript
+helper emits no `[IDWY][reds]` lines. Hot-path diagnostic work is skipped as
+well: no frame timing, no per-second gate counter queries and no error string
+formatting for protected calls.
+
+Create an empty `debug.flag` next to `init.lua` and restart or reload the mod to
+opt in. The addon also checks the working directory as a fallback. Once the
+plugin resolves, CET calls `IDWY_SetDebugLogging(true)` so the same flag enables
+the plugin log. Plugin log levels are gated before formatting or dispatch.
+
+`perf_log` in `config.lua` defaults to `false`. Section timings and the
+per-second `perf:` line only run when both `debug.flag` and `perf_log = true`
+are present. The flag is read at `init.lua` load time.
 
 ## Equipment-EX bridge compatibility
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.4
+
+- Made diagnostics silent by default and opt-in. With no `debug.flag` next to `init.lua` (or in the game working directory), the CET addon emits no `[IDWY]` console lines, the RED4ext plugin writes no log lines, and the redscript helper emits no `[IDWY][reds]` lines.
+- An empty `debug.flag` next to `init.lua` enables CET diagnostics; when CET resolves the plugin, it calls `IDWY_SetDebugLogging(true)` so the same flag enables the plugin log. The flag is read when `init.lua` loads; restart the game or reload the mod after changing it.
+- Removed diagnostic hot-path work when off: no per-frame timing, no per-second authority/follower gate counter queries, no diagnostic plugin-native calls (`IDWY_GetInputAgeMs`, `IDWY_GetHookCount`, `IDWY_GetApplyCount`) and no error string formatting on protected failures.
+- Removed diagnostic `IDWY_Log` and `NightCoopSdk.Log` calls from the redscript mount helper; mount validation and behavior are unchanged.
+- `perf_log` now defaults to `false` and only runs when `debug.flag` is present as well; removed the unused `debug` config entry. Wire protocol, registration identifiers and driving behavior are unchanged.
+
 ## 0.4.3
 
 - Added the NightCoop handover bridge in the RED4ext plugin. CET publishes the active shared driver with `IDWY_SetSharedDriver(local_peer, driver_peer)`. The plugin validates NightCoop 0.2.2 byte sequences before installing runtime hooks.
